@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Nova+ · Pilotage BTP</title>
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="/nav.css" />
+    <script src="/nav.js"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -39,14 +41,6 @@
           <button class="nav-item" type="button" data-view="settings"><span class="nav-icon settings"></span>Réglages marge</button>
         </nav>
 
-        <section class="sidebar-panel">
-          <p class="panel-label">Objectif marge</p>
-          <div class="target-control">
-            <input id="targetMargin" type="range" min="0" max="95" value="28" />
-            <strong><span id="targetMarginLabel">28</span>%</strong>
-          </div>
-          <p class="hint">Le prix conseillé et les alertes se recalculent avec cet objectif.</p>
-        </section>
       </aside>
 
       <main class="workspace">
@@ -79,9 +73,24 @@
               Importer un devis PDF
             </label>
             <button id="exportButton" class="upload-button" type="button">Exporter bilan</button>
-            <button id="simulateImport" class="primary-button" type="button">Créer un exemple</button>
           </div>
         </header>
+
+        <section class="portfolio app-view" data-view-panel="dashboard" aria-labelledby="portfolioTitle">
+          <div class="portfolio-head">
+            <div>
+              <p class="eyebrow">Portefeuille</p>
+              <h3 id="portfolioTitle">Tous les chantiers en cours, et ce qu'il reste à faire</h3>
+            </div>
+            <p id="portfolioTotals" class="portfolio-totals"></p>
+          </div>
+          <div class="portfolio-table-wrap">
+            <table class="portfolio-table">
+              <thead><tr><th>Chantier</th><th>Avancement</th><th class="num">Vente HT</th><th class="num">Marge</th><th>À faire</th></tr></thead>
+              <tbody id="portfolioBody"></tbody>
+            </table>
+          </div>
+        </section>
 
         <section class="summary-grid app-view" data-view-panel="dashboard" aria-label="Indicateurs globaux">
           <article class="metric">
@@ -582,7 +591,6 @@
               <p class="eyebrow">Réglages marge</p>
               <h3>Barèmes vert, jaune, rouge et seuils d'alerte</h3>
             </div>
-            <button id="resetDataButton" class="upload-button compact" type="button">Réinitialiser les données</button>
           </div>
           <div class="settings-grid">
             <label class="setting-field">

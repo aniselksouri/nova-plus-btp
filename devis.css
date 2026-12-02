@@ -147,3 +147,8 @@ dialog.sheet small { color: var(--muted); font-weight: 500; }
 @media (prefers-reduced-motion: reduce) {
   .panel { animation: none; }
 }
+
+/* Bibliothèque : statut et points à vérifier (cahier des charges § 4). */
+.table td strong + .badge, .table td .badge + .badge { margin-left: 8px; vertical-align: 1px; }
+.check.inline { flex: none; white-space: nowrap; font-size: 13px; }
+.small-title { margin: 8px 0 10px; font-size: 14px; font-weight: 740; }

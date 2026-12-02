@@ -3316,3 +3316,36 @@ td select:disabled {
   .sync-banner { flex-direction: column; align-items: stretch; }
 }
 @media (prefers-reduced-motion: reduce) { .sync-banner { animation: none; } }
+
+/* Portefeuille (accueil) : tous les chantiers en cours et l'action à faire. */
+.portfolio { margin: 0 30px 20px; padding: 22px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface-strong); box-shadow: var(--shadow-soft); }
+.portfolio-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 24px; margin-bottom: 14px; }
+.portfolio-head h3 { margin: 4px 0 0; font-size: 22px; font-weight: 800; line-height: 0.95; letter-spacing: -0.035em; }
+.portfolio-totals { margin: 0; color: var(--muted); font-size: 13px; font-weight: 650; }
+.portfolio-table-wrap { overflow-x: auto; }
+.portfolio-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.portfolio-table th { padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 760; letter-spacing: 0.06em; text-align: left; text-transform: uppercase; }
+.portfolio-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.portfolio-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.portfolio-table tr.is-active td { background: var(--accent-soft); }
+.portfolio-table tr:last-child td { border-bottom: 0; }
+.portfolio-open { display: grid; gap: 2px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; text-align: left; }
+.portfolio-open strong { font-weight: 760; }
+.portfolio-open small { color: var(--muted); font-size: 12px; }
+.portfolio-open:hover strong { color: var(--accent); }
+.portfolio-progress { display: inline-block; width: 90px; height: 6px; margin-right: 8px; border-radius: 99px; background: var(--line); vertical-align: middle; overflow: hidden; }
+.portfolio-progress i { display: block; width: var(--progress); height: 100%; border-radius: inherit; background: var(--accent-3); }
+.portfolio-table td small { color: var(--muted); font-size: 12px; }
+.margin-chip, .todo-chip { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 720; white-space: nowrap; }
+.margin-chip.green, .todo-chip.ok { background: #e3f8f2; color: #0d7a5f; }
+.margin-chip.yellow, .todo-chip.yellow { background: #fbf1dc; color: #8a5e0b; }
+.margin-chip.red, .todo-chip.red { background: #fbe4e8; color: #a3283f; }
+.margin-chip.neutral { background: var(--bg); color: var(--muted); }
+.todo-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.portfolio-empty { color: var(--muted); text-align: center; }
+.portfolio-table { table-layout: fixed; min-width: 760px; }
+.portfolio-table th:nth-child(1) { width: 24%; }
+.portfolio-table th:nth-child(2) { width: 16%; }
+.portfolio-table th:nth-child(3) { width: 13%; }
+.portfolio-table th:nth-child(4) { width: 10%; }
+.portfolio-open strong, .portfolio-open small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -17,6 +17,9 @@
     const search = input({ type: "search", placeholder: "Code, libellé, fournisseur…", "aria-label": "Rechercher un ouvrage" });
     const lotNav = el("ul", { class: "lot-list" });
     const itemsBody = el("div");
+    // Filtres du cahier des charges § 4 : statut Actif / Inactif et ouvrages « à vérifier ».
+    const statusFilter = el("select", { "aria-label": "Statut des ouvrages" }, options([["active", "Actifs"], ["inactive", "Inactifs"], ["all", "Actifs et inactifs"]], "active"));
+    const reviewFilter = el("input", { type: "checkbox" });
 
     const loadLots = async () => {
       ({ lots } = await api("/api/library/lots"));
@@ -35,16 +38,24 @@
       await loadItems();
     };
     const loadItems = async () => {
-      const { items } = await api(`/api/library/items?q=${encodeURIComponent(search.value)}&lot=${currentLot}`);
+      const status = statusFilter.value;
+      const { items: all } = await api(`/api/library/items?q=${encodeURIComponent(search.value)}&lot=${currentLot}${status === "active" ? "" : "&archived=1"}${reviewFilter.checked ? "&review=1" : ""}`);
+      const items = status === "inactive" ? all.filter((item) => item.archived) : all;
       if (!items.length) {
-        fill(itemsBody, el("div", { class: "empty", text: search.value || currentLot ? "Aucun ouvrage ici." : "Bibliothèque vide. Importez votre fichier (CSV exporté d'Excel) ou créez les ouvrages un par un." }));
+        const filtered = search.value || currentLot || status !== "active" || reviewFilter.checked;
+        fill(itemsBody, el("div", { class: "empty", text: filtered ? "Aucun ouvrage pour ces filtres." : "Bibliothèque vide. Importez votre fichier (CSV exporté d'Excel) ou créez les ouvrages un par un." }));
         return;
       }
       fill(itemsBody, el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
         el("thead", {}, el("tr", {}, ["Code", "Ouvrage", "Unité", "Coût ST réf.", "Fourniture pro / public", margins ? "Marges" : null, "TVA", ""].filter((v) => v !== null).map((label, index) => el("th", { class: index === 3 || index === 4 ? "num" : "", text: label })))),
         el("tbody", {}, items.map((item) => el("tr", { class: item.archived ? "inactive" : "" }, [
           el("td", { class: "nowrap code", text: item.code }),
-          el("td", {}, [el("strong", { text: item.label }), el("span", { class: "sub", text: [item.lotName, item.supplier].filter(Boolean).join(" · ") })]),
+          el("td", {}, [
+            el("strong", { text: item.label }),
+            item.archived ? el("span", { class: "badge", text: "Inactif" }) : null,
+            item.toReview ? el("span", { class: "badge warn", title: item.reviewNote || "", text: "À vérifier" }) : null,
+            el("span", { class: "sub", text: [item.lotName, item.supplier, item.toReview && item.reviewNote ? `à vérifier : ${item.reviewNote}` : ""].filter(Boolean).join(" · ") }),
+          ]),
           el("td", { text: item.unit }),
           el("td", { class: "num", text: money(item.laborCost) }),
           el("td", { class: "num", text: `${money(item.supplyProPrice)} / ${money(item.supplyPublicPrice)}` }),
@@ -52,7 +63,7 @@
           el("td", { text: item.vatRate !== null ? `${fr(item.vatRate)} %` : "défaut" }),
           el("td", { class: "actions nowrap" }, [
             el("button", { class: "secondary mini", type: "button", text: "Comparer les ST", onclick: () => compareSheet(item) }),
-            writable ? el("button", { class: "secondary mini", type: "button", text: "Modifier", onclick: () => itemSheet(item) }) : null,
+            writable ? el("button", { class: "secondary mini", type: "button", text: "Modifier", onclick: async () => itemSheet((await api(`/api/library/items/${item.id}`).catch(() => null))?.item || item) }) : null,
           ]),
         ]))),
       ])));
@@ -95,8 +106,28 @@
         laborMargin: numberInput(i.laborMargin, { placeholder: "Celle du lot" }),
         supplyMargin: numberInput(i.supplyMargin, { placeholder: "Celle du lot" }),
         vatRate: el("select", {}, options([["", "TVA par défaut"], ...(window.ND.ctx.company.billing.vatRates || []).map((rate) => [rate, `${fr(rate)} %`])], i.vatRate ?? "")),
-        archived: el("input", { type: "checkbox", checked: i.archived }),
+        active: el("input", { type: "checkbox", checked: !i.archived }),
+        toReview: el("input", { type: "checkbox", checked: i.toReview }),
+        reviewNote: input({ value: i.reviewNote || "", placeholder: "Doublon à prix différent, unité à confirmer…" }),
       };
+      // Alerte à la saisie : un prix écrit dans le texte sortirait sur le devis du client.
+      const priceAlert = el("div", { class: "alerts", role: "alert", hidden: true }, el("p", { class: "blocking", text: "Prix en € dans le libellé ou la description : il sortirait sur le devis. Retirez-le (le prix se saisit dans les champs de coût)." }));
+      const checkPrice = () => (priceAlert.hidden = !/\d[\d\s.,]*\s*(€|euros?\b|eur\b)/i.test(`${f.label.value} ${f.description.value}`));
+      f.label.addEventListener("input", checkPrice);
+      f.description.addEventListener("input", checkPrice);
+      checkPrice();
+      const history = (i.priceHistory || []).length
+        ? el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
+            el("thead", {}, el("tr", {}, ["Date", "Prix", "Ancien", "Nouveau", "Origine"].map((label) => el("th", { text: label })))),
+            el("tbody", {}, i.priceHistory.map((h) => el("tr", {}, [
+              el("td", { class: "nowrap", text: dateTimeFr(h.changedAt) }),
+              el("td", { text: h.fieldLabel }),
+              el("td", { class: "num", text: money(h.oldValue) }),
+              el("td", { class: "num strong", text: money(h.newValue) }),
+              el("td", { class: "muted small", text: [{ saisie: "Saisie", import: "Import CSV", saisie_creation: "Création", import_creation: "Import CSV" }[h.source] || h.source, h.changedBy].filter(Boolean).join(" · ") }),
+            ]))),
+          ]))
+        : el("p", { class: "muted small", text: "Aucun changement de prix enregistré pour l'instant." });
       if (!lots.length) return toast("Créez d'abord un lot.", "error");
       sheet({
         title: item ? `Ouvrage ${item.code}` : "Nouvel ouvrage",
@@ -105,16 +136,22 @@
           el("div", { class: "fields-2" }, [field("Code", f.code), field("Lot", f.lotId)]),
           field("Libellé", f.label),
           field("Description (reprise sur le devis)", f.description),
+          priceAlert,
           el("div", { class: "fields-2" }, [field("Unité", f.unit), field("Coût ST de référence (HT / unité)", f.laborCost, "Le prix réel vient de la grille signée du ST choisi.")]),
           el("div", { class: "fields-2" }, [field("Fournisseur", f.supplier), field("Référence fournisseur", f.supplierRef)]),
           el("div", { class: "fields-2" }, [field("Prix fourniture pro (HT)", f.supplyProPrice), field("Prix public conseillé (HT)", f.supplyPublicPrice, "S'il existe, il sert de prix de vente de la fourniture.")]),
           margins ? el("div", { class: "fields-2" }, [field("Marge prestation (%)", f.laborMargin), field("Marge fourniture (%)", f.supplyMargin)]) : null,
           field("TVA", f.vatRate),
-          el("label", { class: "check" }, [f.archived, el("span", { text: "Archivé (n'apparaît plus dans les devis)" })]),
+          el("label", { class: "check" }, [f.active, el("span", { text: "Actif (décochez pour le retirer des nouveaux devis, sans le supprimer)" })]),
+          el("label", { class: "check" }, [f.toReview, el("span", { text: "À vérifier" })]),
+          field("Point à vérifier", f.reviewNote),
+          item ? el("div", {}, [el("h3", { class: "small-title", text: "Historique des prix" }), history]) : null,
           el("datalist", { id: "unitList" }, ["m²", "ml", "u", "forfait", "m³", "h", "jour", "kg", "lot"].map((unit) => el("option", { value: unit }))),
         ],
         actions: [{ label: "Enregistrer", primary: true, onClick: async () => {
-          const body = Object.fromEntries(Object.entries(f).map(([key, node]) => [key, node.type === "checkbox" ? node.checked : node.value]));
+          const { active, ...fields } = f;
+          const body = Object.fromEntries(Object.entries(fields).map(([key, node]) => [key, node.type === "checkbox" ? node.checked : node.value]));
+          body.archived = !active.checked;
           if (!margins) {
             delete body.laborMargin;
             delete body.supplyMargin;
@@ -166,6 +203,8 @@
     }
 
     search.addEventListener("input", debounce(() => loadItems().catch(fail), 250));
+    statusFilter.addEventListener("change", () => loadItems().catch(fail));
+    reviewFilter.addEventListener("change", () => loadItems().catch(fail));
     fill(view, 
       el("div", { class: "lib-layout" }, [
         el("section", { class: "card" }, [
@@ -176,6 +215,8 @@
         el("section", { class: "card" }, [
           el("div", { class: "toolbar" }, [
             el("div", { class: "grow" }, search),
+            statusFilter,
+            el("label", { class: "check inline" }, [reviewFilter, el("span", { text: "À vérifier" })]),
             el("a", { class: "secondary", href: "/api/library/export.csv", text: "Exporter" }),
             writable ? el("button", { class: "secondary", type: "button", text: "Importer un CSV", onclick: importSheet }) : null,
             writable ? el("button", { class: "primary", type: "button", text: "Nouvel ouvrage", onclick: () => itemSheet() }) : null,
@@ -324,6 +365,19 @@
         ]))
       : el("p", { class: "muted", text: "Aucune grille : sans grille signée, ses lignes de devis restent bloquées." });
 
+    const chantiers = (st.chantiers || []).length
+      ? el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
+          el("thead", {}, el("tr", {}, ["Chantier", "Client", "Dates", "Lots confiés", "Main-d'œuvre"].map((label) => el("th", { text: label })))),
+          el("tbody", {}, st.chantiers.map((chantier) => el("tr", {}, [
+            el("td", { class: "strong" }, [chantier.name, chantier.archived ? el("span", { class: "sub", text: "Archivé" }) : null]),
+            el("td", { text: chantier.client || "—" }),
+            el("td", { class: "nowrap", text: chantier.startDate ? `${dateFr(chantier.startDate)} → ${dateFr(chantier.endDate)}` : "—" }),
+            el("td", { text: chantier.lots.map((lot) => `${lot.name} (${Math.round(lot.progress)} %)`).join(", ") }),
+            el("td", { class: "num", text: money(chantier.lots.reduce((total, lot) => total + lot.labor, 0)) }),
+          ]))),
+        ]))
+      : el("p", { class: "muted", text: "Affecté à aucun lot de chantier pour l'instant. Il est proposé dans la liste des sous-traitants de chaque lot." });
+
     fill(view, 
       el("section", { class: "card" }, [
         el("div", { class: "card-head row" }, [
@@ -351,6 +405,10 @@
           writable ? el("button", { class: "primary", type: "button", text: "Nouvelle grille", onclick: (event) => newGrid(event.currentTarget, st) }) : null,
         ]),
         grids,
+      ]),
+      el("section", { class: "card" }, [
+        el("div", { class: "card-head" }, [el("h2", { text: "Chantiers et planning" }), el("p", { class: "muted small", text: "Lots de chantier confiés à ce sous-traitant." })]),
+        chantiers,
       ]),
     );
   };

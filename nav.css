@@ -1,0 +1,72 @@
+/* Menu unique Nova+ (nav.js) : même menu latéral sur les chantiers, le commercial et l'administration. */
+.nv-nav {
+  --nv-bg: #101116;
+  --nv-ink: #f4f5f8;
+  --nv-muted: #8b8f9c;
+  --nv-hover: rgba(255, 255, 255, 0.06);
+  --nv-active: #5347ce;
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  width: 248px;
+  background: var(--nv-bg);
+  color: var(--nv-ink);
+  font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13.5px;
+}
+.nv-brand { display: flex; align-items: center; gap: 10px; padding: 22px 20px 14px; }
+.nv-brand strong { font-size: 19px; font-weight: 800; letter-spacing: -0.03em; }
+.nv-mark { width: 22px; height: 22px; border-radius: 7px; background: linear-gradient(135deg, #5347ce 0%, #4896fb 55%, #1fc8c7 100%); }
+.nv-close { display: none; margin-left: auto; width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--nv-hover); color: var(--nv-ink); font-size: 22px; line-height: 1; cursor: pointer; }
+.nv-groups { flex: 1; overflow-y: auto; padding: 4px 12px 16px; scrollbar-width: thin; scrollbar-color: #2a2c35 transparent; }
+.nv-group + .nv-group { margin-top: 14px; }
+.nv-title { margin: 0 0 4px; padding: 0 10px; color: var(--nv-muted); font-size: 10.5px; font-weight: 760; letter-spacing: 0.1em; text-transform: uppercase; }
+.nv-title span { margin-left: 4px; color: #5d616d; font-weight: 600; letter-spacing: 0.02em; text-transform: none; }
+.nv-item { display: flex; align-items: center; gap: 11px; min-height: 36px; padding: 0 10px; border-radius: 10px; color: #c9ccd5; font-weight: 600; text-decoration: none; transition: background-color 140ms ease, color 140ms ease; }
+.nv-item svg { flex: none; width: 18px; height: 18px; opacity: 0.85; }
+.nv-item:hover { background: var(--nv-hover); color: #fff; }
+.nv-item:focus-visible, .nv-me:focus-visible, .nv-logout:focus-visible, .nv-burger:focus-visible, .nv-close:focus-visible { outline: 2px solid #4896fb; outline-offset: 2px; }
+.nv-item[aria-current="page"] { background: var(--nv-active); color: #fff; }
+.nv-item[aria-current="page"] svg { opacity: 1; }
+.nv-account { display: flex; align-items: center; gap: 8px; padding: 12px; border-top: 1px solid #1f2129; }
+.nv-me { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; padding: 6px; border-radius: 10px; color: inherit; text-decoration: none; }
+.nv-me:hover { background: var(--nv-hover); }
+.nv-me strong, .nv-me small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-me strong { font-size: 13px; }
+.nv-me small { color: var(--nv-muted); font-size: 11.5px; }
+.nv-me > span:last-child { min-width: 0; }
+.nv-avatar { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #2a2c35; color: #fff; font-size: 12px; font-weight: 760; }
+.nv-logout { display: grid; flex: none; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 10px; background: transparent; color: var(--nv-muted); cursor: pointer; }
+.nv-logout:hover { background: var(--nv-hover); color: #fff; }
+.nv-logout svg, .nv-burger svg { width: 19px; height: 19px; }
+.nv-bar, .nv-scrim { display: none; }
+
+/* Pages : place pour le menu, anciens menus masqués. */
+body.nv-shell { padding-left: 248px; }
+.nv-shell .app-shell { grid-template-columns: minmax(0, 1fr); }
+.nv-shell .app-shell > .sidebar { display: none; }
+.nv-shell .workspace { border-radius: 22px; }
+.nv-shell > .topbar { display: none; }
+.nv-shell .page > .tabs:has(a[data-section]) { display: none; }
+
+@media (max-width: 1023px) {
+  body.nv-shell { padding-left: 0; }
+  .nv-nav { width: min(300px, 86vw); transform: translateX(-102%); transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1); box-shadow: 0 0 40px rgba(0, 0, 0, 0.3); }
+  .nv-open .nv-nav { transform: none; }
+  .nv-close { display: grid; place-items: center; }
+  .nv-bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #101116; color: #fff; }
+  .nv-bar strong { font-size: 17px; font-weight: 800; letter-spacing: -0.03em; }
+  .nv-burger { display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 10px; background: rgba(255, 255, 255, 0.08); color: #fff; cursor: pointer; }
+  .nv-scrim { position: fixed; inset: 0; z-index: 55; display: block; background: rgba(10, 11, 15, 0.45); opacity: 0; pointer-events: none; transition: opacity 200ms ease; }
+  .nv-open .nv-scrim { opacity: 1; pointer-events: auto; }
+  .nv-open { overflow: hidden; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nv-nav, .nv-scrim, .nv-item { transition: none; }
+}
+@media print {
+  .nv-nav, .nv-bar, .nv-scrim { display: none !important; }
+  body.nv-shell { padding-left: 0; }
+}
