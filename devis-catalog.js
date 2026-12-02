@@ -47,22 +47,22 @@
         return;
       }
       fill(itemsBody, el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
-        el("thead", {}, el("tr", {}, ["Code", "Ouvrage", "Unité", "Coût ST réf.", "Fourniture pro / public", margins ? "Marges" : null, "TVA", ""].filter((v) => v !== null).map((label, index) => el("th", { class: index === 3 || index === 4 ? "num" : "", text: label })))),
+        el("thead", {}, el("tr", {}, ["Ouvrage", "Unité", "Coût ST", "Fourniture pro / public", margins ? "Marges" : null, "TVA", ""].filter((v) => v !== null).map((label, index) => el("th", { class: index === 2 || index === 3 ? "num" : "", text: label })))),
         el("tbody", {}, items.map((item) => el("tr", { class: item.archived ? "inactive" : "" }, [
-          el("td", { class: "nowrap code", text: item.code }),
           el("td", {}, [
             el("strong", { text: item.label }),
             item.archived ? el("span", { class: "badge", text: "Inactif" }) : null,
             item.toReview ? el("span", { class: "badge warn", title: item.reviewNote || "", text: "À vérifier" }) : null,
+            el("span", { class: "code code-cut wide", title: item.code, text: item.code }),
             el("span", { class: "sub", text: [item.lotName, item.supplier, item.toReview && item.reviewNote ? `à vérifier : ${item.reviewNote}` : ""].filter(Boolean).join(" · ") }),
           ]),
           el("td", { text: item.unit }),
           el("td", { class: "num", text: money(item.laborCost) }),
           el("td", { class: "num", text: `${money(item.supplyProPrice)} / ${money(item.supplyPublicPrice)}` }),
           margins ? el("td", { class: "nowrap muted", text: `MO ${item.laborMargin !== null ? pct(item.laborMargin) : "lot"} · F ${item.supplyMargin !== null ? pct(item.supplyMargin) : "lot"}` }) : null,
-          el("td", { text: item.vatRate !== null ? `${fr(item.vatRate)} %` : "défaut" }),
+          el("td", { class: "nowrap", title: item.vatRate !== null ? "" : "TVA par défaut de l'entreprise", text: item.vatRate !== null ? `${fr(item.vatRate)} %` : "—" }),
           el("td", { class: "actions nowrap" }, [
-            el("button", { class: "secondary mini", type: "button", text: "Comparer les ST", onclick: () => compareSheet(item) }),
+            el("button", { class: "secondary mini", type: "button", text: "Comparer", title: "Comparer les prix des sous-traitants", onclick: () => compareSheet(item) }),
             writable ? el("button", { class: "secondary mini", type: "button", text: "Modifier", onclick: async () => itemSheet((await api(`/api/library/items/${item.id}`).catch(() => null))?.item || item) }) : null,
           ]),
         ]))),
@@ -479,7 +479,7 @@
           supply.addEventListener("input", () => { line.supplyPrice = P.num(supply.value); markChanged(); });
           included.addEventListener("change", () => { line.supplyIncluded = included.checked; if (!included.checked) line.supplyPrice = null; markChanged(); renderTable(); });
           return el("tr", {}, [
-            el("td", { class: "code nowrap", text: line.code }),
+            el("td", { class: "code" }, el("span", { class: "code-cut", title: line.code, text: line.code })),
             el("td", {}, [el("strong", { text: line.label }), el("span", { class: "sub", text: line.lotName })]),
             el("td", { text: line.unit }),
             el("td", { class: "num" }, editable ? labor : money(line.laborPrice)),

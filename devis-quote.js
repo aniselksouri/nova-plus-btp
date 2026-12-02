@@ -413,7 +413,7 @@
       const exceptionNeeded = result.exceptions.length > 0;
       const row = el("tr", { class: isSelected ? "selected" : "" }, [
         el("td", {}, check),
-        el("td", { class: "label-cell" }, [bindLine(input({ value: line.label, disabled: d, "aria-label": "Libellé" }), line, "label"), el("span", { class: "code", text: [line.code, line.subcontractorName && !line.subcontractorId ? line.subcontractorName : ""].filter(Boolean).join(" · ") })]),
+        el("td", { class: "label-cell" }, [bindLine(input({ value: line.label, disabled: d, "aria-label": "Libellé" }), line, "label"), el("span", { class: "code code-cut wide", title: line.code || "", text: [line.code, line.subcontractorName && !line.subcontractorId ? line.subcontractorName : ""].filter(Boolean).join(" · ") })]),
         el("td", {}, bindLine(numberInput(line.quantity, { class: "n", disabled: d, "aria-label": "Quantité" }), line, "quantity")),
         el("td", {}, bindLine(input({ value: line.unit, disabled: d, style: "width:62px", "aria-label": "Unité" }), line, "unit")),
         el("td", {}, bindLine(el("select", { disabled: d, "aria-label": "Prestation" }, options(Object.entries(MODE_LABELS), line.mode)), line, "mode", { structural: true })),
