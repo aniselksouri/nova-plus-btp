@@ -268,8 +268,6 @@ if (window.pdfjsLib) {
 }
 
 const elements = {
-  targetMarginInput: document.querySelector("#targetMargin"),
-  targetMarginLabel: document.querySelector("#targetMarginLabel"),
   targetMarginSetting: document.querySelector("#targetMarginSetting"),
   redThreshold: document.querySelector("#redThreshold"),
   invoiceWarningDays: document.querySelector("#invoiceWarningDays"),
@@ -277,7 +275,6 @@ const elements = {
   lotsTable: document.querySelector("#lotsTable"),
   invoiceTimeline: document.querySelector("#invoiceTimeline"),
   recommendationList: document.querySelector("#recommendationList"),
-  simulateImportButton: document.querySelector("#simulateImport"),
   pdfInput: document.querySelector("#pdfInput"),
   pdfInputSecondary: document.querySelector("#pdfInputSecondary"),
   pdfStatus: document.querySelector("#pdfStatus"),
@@ -317,7 +314,6 @@ const elements = {
   subcontractorSummary: document.querySelector("#subcontractorSummary"),
   subcontractorForm: document.querySelector("#subcontractorForm"),
   lotSubcontractorSelect: document.querySelector("#lotSubcontractorSelect"),
-  resetDataButton: document.querySelector("#resetDataButton"),
   newProjectButton: document.querySelector("#newProjectButton"),
   globalSearch: document.querySelector("#globalSearch"),
   viewTitle: document.querySelector("#viewTitle"),
@@ -446,6 +442,11 @@ async function saveStateToServer() {
       showSyncBanner(null);
       return;
     }
+    if (response.status === 403 && payload.code === "delete_forbidden") {
+      serverSyncBlocked = true;
+      showSyncBanner("delete_forbidden", payload.error);
+      return;
+    }
     if (response.status === 409) {
       serverSyncBlocked = true;
       showSyncBanner(payload.code === "mass_delete" ? "mass_delete" : "conflict", payload.error);
@@ -480,6 +481,9 @@ function showSyncBanner(kind, detail) {
       actionLabel: "Recharger la version à jour",
       onAction: reload,
     });
+  }
+  if (kind === "delete_forbidden") {
+    return session.banner({ tone: "danger", message: detail || "Seul l'administrateur peut supprimer un chantier. Rien n'a été effacé.", actionLabel: "Recharger", onAction: reload });
   }
   if (kind === "mass_delete") {
     return session.banner({ tone: "danger", message: detail || "Enregistrement bloqué : trop de chantiers supprimés d'un coup.", actionLabel: "Recharger", onAction: reload });
@@ -812,13 +816,74 @@ function invoiceMeta(invoice) {
   return { due, diffDays, color, note };
 }
 
+// Chaque écran a son adresse (menu unique, liens partageables, bouton retour du navigateur).
+// L'écran affiché et le chantier ouvert sont propres à chaque poste : ils restent dans ce navigateur
+// et ne sont plus envoyés au serveur (avant : une version enregistrée à chaque clic de menu).
+const VIEW_ROUTES = {
+  dashboard: "accueil",
+  projects: "chantiers",
+  pdf: "import-pdf",
+  billing: "facturation",
+  orders: "commandes",
+  documents: "documents",
+  calendar: "calendrier",
+  suppliers: "fournisseurs",
+  library: "mots-cles",
+  subcontractors: "sous-traitants",
+  settings: "reglages",
+};
+const UI_STORAGE_KEY = "nova-plus-ui-v1";
+
+function viewFromHash() {
+  const route = decodeURIComponent(String(window.location.hash || "").replace(/^#/, "")).split("/")[0];
+  return Object.keys(VIEW_ROUTES).find((view) => VIEW_ROUTES[view] === route) || null;
+}
+
+function restoreLocalUi() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(UI_STORAGE_KEY) || "{}");
+    if (saved.activeProjectId && state.projects.some((project) => project.id === saved.activeProjectId)) state.activeProjectId = saved.activeProjectId;
+    if (typeof saved.calendarMonth === "string") state.calendarMonth = saved.calendarMonth;
+  } catch {
+    // Préférences d'affichage facultatives.
+  }
+  if (!state.projects.some((project) => project.id === state.activeProjectId)) {
+    state.activeProjectId = state.projects.find((project) => !project.archived)?.id || state.projects[0]?.id || "";
+  }
+  if (!viewFromHash()) {
+    // Arrivée sans écran demandé : page d'accueil du rôle (même règle que le menu, nav.js).
+    const home = window.NovaNav?.HOME_BY_ROLE?.[window.NovaSession?.user?.role] || "/#accueil";
+    if (home.startsWith("/#")) window.history?.replaceState(null, "", home.slice(1));
+  }
+  state.activeView = viewFromHash() || "dashboard";
+}
+
+function rememberLocalUi() {
+  try {
+    localStorage.setItem(UI_STORAGE_KEY, JSON.stringify({ activeProjectId: state.activeProjectId, calendarMonth: state.calendarMonth }));
+  } catch {
+    // Préférences d'affichage facultatives.
+  }
+}
+
 function setView(view) {
   state.activeView = view;
-  saveState();
   renderAll();
 }
 
+window.addEventListener?.("hashchange", () => {
+  const view = viewFromHash();
+  if (view && view !== state.activeView) {
+    state.activeView = view;
+    renderAll();
+    window.scrollTo({ top: 0 });
+  }
+});
+
 function renderNavigation() {
+  const route = `#${VIEW_ROUTES[state.activeView] || VIEW_ROUTES.dashboard}`;
+  if (String(window.location.hash || "").split("/")[0] !== route) window.history?.replaceState(null, "", route);
+  rememberLocalUi();
   document.querySelectorAll("[data-view]").forEach((button) => {
     button.classList.toggle("active", button.dataset.view === state.activeView);
   });
@@ -837,15 +902,13 @@ function renderNavigation() {
     calendar: "Calendrier global des chantiers",
     suppliers: "Fournisseurs et contacts achat",
     library: "Bibliothèque de lots et mots-clés",
-    subcontractors: "Sous-traitants, KBIS, assurance et identité",
+    subcontractors: "Sous-traitants affectés aux lots de chantier",
     settings: "Réglages de marge et seuils d'alerte",
   };
   elements.viewTitle.textContent = titles[state.activeView] || titles.dashboard;
 }
 
 function renderSettingsControls() {
-  elements.targetMarginInput.value = state.settings.targetMargin;
-  elements.targetMarginLabel.textContent = state.settings.targetMargin;
   elements.targetMarginSetting.value = state.settings.targetMargin;
   elements.redThreshold.value = state.settings.redThreshold;
   elements.invoiceWarningDays.value = state.settings.invoiceWarningDays;
@@ -1227,7 +1290,7 @@ function renderProjectCard(project) {
       <div class="project-card-actions">
         <button type="button" data-select-project="${project.id}">Ouvrir le chantier</button>
         <button type="button" class="${project.archived ? "restore-button" : "archive-button"}" data-toggle-project-archive="${project.id}">${project.archived ? "Restaurer" : "Archiver"}</button>
-        <button type="button" class="danger-button" data-delete-project="${project.id}">Supprimer</button>
+        ${window.NovaSession?.user?.role === "admin" ? `<button type="button" class="danger-button" data-delete-project="${project.id}">Supprimer</button>` : ""}
       </div>
     </article>
   `;
@@ -2717,11 +2780,6 @@ function bindEvents() {
     button.addEventListener("click", () => setView(button.dataset.view));
   });
 
-  elements.targetMarginInput.addEventListener("input", (event) => {
-    state.settings.targetMargin = Math.max(0, Math.min(95, Number(event.target.value) || 0));
-    saveState();
-    renderAll();
-  });
 
   elements.targetMarginSetting.addEventListener("input", (event) => {
     state.settings.targetMargin = Math.max(0, Math.min(95, Number(event.target.value) || 0));
@@ -2839,7 +2897,11 @@ function bindEvents() {
         alert("Impossible de supprimer le dernier chantier.");
         return;
       }
-      if (!confirm(`Supprimer le chantier "${project.name}" ?`)) return;
+      if (window.NovaSession?.user?.role !== "admin") {
+        alert("Seul l'administrateur peut supprimer un chantier. Archivez-le plutôt : il reste consultable et restaurable.");
+        return;
+      }
+      if (!confirm(`Supprimer le chantier "${project.name}" ?\n\nIl disparaît de la liste pour tout le monde. Une copie complète est gardée dans la corbeille (Administration → Sécurité des données) et peut être restaurée.`)) return;
       state.projects = state.projects.filter((item) => item.id !== project.id);
       if (state.activeProjectId === project.id) {
         state.activeProjectId = state.projects[0]?.id || "";
@@ -3059,15 +3121,6 @@ function bindEvents() {
     }
   });
 
-  elements.simulateImportButton.addEventListener("click", () => {
-    const project = createProjectFromPdf("devis-exemple-nova.pdf", defaultState.extractedLines);
-    state.projects.unshift(project);
-    state.activeProjectId = project.id;
-    state.activeView = "projects";
-    state.extractedLines = defaultState.extractedLines;
-    saveState();
-    renderAll();
-  });
   elements.pdfInput.addEventListener("change", (event) => handlePdfChoice(event.target.files[0]));
   elements.pdfInputSecondary.addEventListener("change", (event) => handlePdfChoice(event.target.files[0]));
   elements.orderPdfInput.addEventListener("change", (event) => handleOrderPdfChoice(event.target.files[0]));
@@ -3076,11 +3129,6 @@ function bindEvents() {
     event.target.value = "";
   });
 
-  elements.resetDataButton.addEventListener("click", () => {
-    localStorage.removeItem(STORAGE_KEY);
-    state = structuredClone(defaultState);
-    renderAll();
-  });
 
   elements.newProjectButton.addEventListener("click", () => {
     const newProject = createNewProject();
@@ -3397,8 +3445,7 @@ async function handlePdfChoice(file, mode = "new") {
   }
 
   elements.pdfStatus.textContent = `Lecture de ${file.name}...`;
-  elements.simulateImportButton.textContent = "Analyse en cours...";
-  elements.simulateImportButton.disabled = true;
+
   state.activeView = "pdf";
   renderAll();
 
@@ -3446,8 +3493,6 @@ async function handlePdfChoice(file, mode = "new") {
     elements.pdfInput.value = "";
     elements.pdfInputSecondary.value = "";
     document.querySelector("#amendmentPdfInput").value = "";
-    elements.simulateImportButton.textContent = "Créer un exemple";
-    elements.simulateImportButton.disabled = false;
   }
 }
 
@@ -3519,15 +3564,6 @@ function validatePendingImport() {
   renderAll();
 }
 
-function simulateImport(message) {
-  elements.simulateImportButton.textContent = message;
-  elements.pdfStatus.textContent = message;
-  elements.simulateImportButton.disabled = true;
-  setTimeout(() => {
-    elements.simulateImportButton.textContent = "Créer un exemple";
-    elements.simulateImportButton.disabled = false;
-  }, 1400);
-}
 
 function createNewProject() {
   const count = state.projects.length + 1;
@@ -4268,8 +4304,81 @@ function bindClientFeedbackEvents() {
   });
 }
 
+// Portefeuille (cahier des charges § 3.1 et § 3.2) : tous les chantiers en cours sur un écran, avec des
+// statuts qui disent quoi faire. La conformité des sous-traitants vient de leur fiche unique (module ST).
+let stCompliance = null;
+async function loadStCompliance() {
+  try {
+    const response = await fetch("/api/st", { credentials: "same-origin", cache: "no-store" });
+    if (!response.ok) return;
+    const { subcontractors } = await response.json();
+    stCompliance = new Map((subcontractors || []).filter((st) => st.legacyId).map((st) => [st.legacyId, st]));
+    renderPortfolio();
+  } catch {
+    // Statuts sous-traitants facultatifs (hors ligne ou droit de lecture absent).
+  }
+}
+
+function projectActions(project) {
+  const actions = [];
+  const horizon = Number(state.settings.invoiceWarningDays || 0);
+  const late = [];
+  const due = [];
+  (project.invoices || []).forEach((invoice) => {
+    if (invoice.status === "done") return;
+    const { diffDays } = invoiceMeta(invoice);
+    if (diffDays < 0) late.push(`${invoice.label || "Facture"} : ${Math.abs(diffDays)} j de retard`);
+    else if (diffDays <= horizon) due.push(`${invoice.label || "Facture"} : ${diffDays === 0 ? "aujourd'hui" : `dans ${diffDays} j`}`);
+  });
+  if (late.length) actions.push({ tone: "red", label: late.length > 1 ? `${late.length} factures en retard` : "Facture en retard", detail: late.join(" · ") });
+  if (due.length) actions.push({ tone: "yellow", label: due.length > 1 ? `${due.length} factures à envoyer` : "Facture à envoyer", detail: due.join(" · ") });
+  const missingCosts = project.lots.filter((lot) => lotProgress(lot) > 0 && Number(lot.material || 0) + Number(lot.labor || 0) + Number(lot.other || 0) === 0);
+  if (missingCosts.length) actions.push({ tone: "yellow", label: "Coûts à saisir", detail: missingCosts.map((lot) => lot.name).join(", ") });
+  if (stCompliance) {
+    const blocked = [...new Set(project.lots.map((lot) => lot.subcontractorId).filter(Boolean))]
+      .map((id) => stCompliance.get(id))
+      .filter((st) => st && st.compliance && !st.compliance.ok);
+    if (blocked.length) {
+      const expired = blocked.some((st) => (st.compliance.issues || []).some((issue) => issue.level === "expired"));
+      actions.push({ tone: "red", label: expired ? "Docs ST expirés" : "Docs ST manquants", detail: blocked.map((st) => `${st.name} : ${(st.compliance.issues || []).map((issue) => issue.message).join(", ")}`).join(" · ") });
+    }
+  }
+  const sale = projectSale(project);
+  const real = projectReal(project);
+  if (sale > 0 && real > 0 && marginRate(sale, real) < Number(state.settings.redThreshold)) actions.push({ tone: "red", label: "Marge sous le seuil", detail: `${percentFormatter.format(marginRate(sale, real))} %` });
+  return actions;
+}
+
+function renderPortfolio() {
+  const body = document.querySelector("#portfolioBody");
+  if (!body) return;
+  const rows = state.projects
+    .filter((project) => !project.archived)
+    .map((project) => ({ project, actions: projectActions(project), sale: projectSale(project), real: projectReal(project), progress: projectProgress(project) }))
+    .sort((a, b) => b.actions.filter((x) => x.tone === "red").length - a.actions.filter((x) => x.tone === "red").length || b.actions.length - a.actions.length || String(a.project.name).localeCompare(String(b.project.name), "fr"));
+  const totalSale = rows.reduce((sum, row) => sum + row.sale, 0);
+  const todo = rows.filter((row) => row.actions.length).length;
+  document.querySelector("#portfolioTotals").textContent = `${rows.length} chantier(s) en cours · ${money(totalSale)} HT · ${todo} avec une action à faire`;
+  body.innerHTML = rows.length
+    ? rows
+        .map(({ project, actions, sale, real, progress }) => {
+          const rate = sale > 0 && real > 0 ? marginRate(sale, real) : null;
+          const tone = rate === null ? "neutral" : statusFromMargin(rate);
+          return `<tr class="${project.id === state.activeProjectId ? "is-active" : ""}">
+            <td><button type="button" class="portfolio-open" data-select-project="${escapeHtml(project.id)}"><strong>${escapeHtml(project.name)}</strong><small>${escapeHtml(project.client || "")}</small></button></td>
+            <td><span class="portfolio-progress"><i style="--progress:${Math.round(progress)}%"></i></span><small>${percentFormatter.format(progress)} %</small></td>
+            <td class="num">${money(sale)}</td>
+            <td class="num"><span class="margin-chip ${tone}">${rate === null ? "À saisir" : `${percentFormatter.format(rate)} %`}</span></td>
+            <td><div class="todo-chips">${actions.length ? actions.map((action) => `<span class="todo-chip ${action.tone}" title="${escapeHtml(action.detail)}">${escapeHtml(action.label)}</span>`).join("") : '<span class="todo-chip ok">À jour</span>'}</div></td>
+          </tr>`;
+        })
+        .join("")
+    : '<tr><td colspan="5" class="portfolio-empty">Aucun chantier en cours.</td></tr>';
+}
+
 function renderAll() {
   renderNavigation();
+  renderPortfolio();
   renderSettingsControls();
   renderProjectHeader();
   renderSummary();
@@ -4293,7 +4402,9 @@ async function initApp() {
   bindEvents();
   await window.NovaSession?.load();
   await hydrateStateFromServer();
+  restoreLocalUi();
   renderAll();
+  loadStCompliance();
 }
 
 initApp();

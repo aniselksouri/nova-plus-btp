@@ -506,7 +506,12 @@
   // ---------- Sécurité des données ----------
 
   async function loadData() {
-    const [status, backups, history] = await Promise.all([api("/api/admin/status"), api("/api/admin/backups"), api("/api/admin/state/history?limit=60")]);
+    const [status, backups, history, trash] = await Promise.all([
+      api("/api/admin/status"),
+      api("/api/admin/backups"),
+      api("/api/admin/state/history?limit=60"),
+      api("/api/admin/state/trash"),
+    ]);
     latestBackup = backups.backups[0] || null;
     const test = backups.lastRestoreTest;
     const stat = (label, value, hint, tone = "") => el("div", { class: `stat ${tone}` }, [el("span", { text: label }), el("strong", { text: value }), hint ? el("small", { text: hint }) : null]);
@@ -536,6 +541,42 @@
         : [el("li", {}, el("span", { class: "muted", text: "Aucune sauvegarde pour l'instant." }))]),
     );
 
+    $("#trashBody").replaceChildren(
+      ...(trash.items.length
+        ? trash.items.map((item) =>
+            el("tr", {}, [
+              el("td", {}, el("strong", { text: item.name || item.project_id })),
+              el("td", { text: item.client || "—" }),
+              el("td", { class: "nowrap", text: formatDate(item.removed_at) }),
+              el("td", { text: item.removed_by || "—" }),
+              el("td", { class: "num", text: String(item.lots) }),
+              el("td", { class: "num", text: String(item.invoices) }),
+              el(
+                "td",
+                {},
+                el("button", {
+                  type: "button",
+                  class: "secondary mini",
+                  text: "Remettre dans Nova+",
+                  onclick: async (event) => {
+                    if (!confirm(`Remettre le chantier « ${item.name} » dans Nova+ ? Les autres chantiers ne sont pas modifiés. Les autres postes devront recharger Nova+.`)) return;
+                    await withBusy(event.currentTarget, async () => {
+                      try {
+                        const result = await api(`/api/admin/state/trash/${item.id}/restore`, { method: "POST", body: {} });
+                        alert(`Chantier remis dans Nova+ (version v${result.version}).`);
+                        loadData();
+                      } catch (error) {
+                        alert(error.message);
+                      }
+                    });
+                  },
+                }),
+              ),
+            ]),
+          )
+        : [el("tr", {}, el("td", { colspan: "7", class: "muted", text: "Corbeille vide : aucun chantier supprimé." }))]),
+    );
+
     $("#historyBody").replaceChildren(
       ...history.versions.map((version, index) =>
         el("tr", {}, [
@@ -544,7 +585,7 @@
           el("td", { text: version.saved_by || "—" }),
           el("td", { class: "num", text: String(version.projects_count) }),
           el("td", { class: "num", text: formatBytes(version.size_bytes) }),
-          el("td", { text: { save: "Enregistrement", json_import: "Reprise state.json", restore_version: "Restauration", restore_backup: "Sauvegarde" }[version.source] || version.source }),
+          el("td", { text: { save: "Enregistrement", json_import: "Reprise state.json", restore_version: "Restauration", restore_backup: "Sauvegarde", restore_trash: "Corbeille", st_sync: "Sous-traitants" }[version.source] || version.source }),
           el(
             "td",
             {},
