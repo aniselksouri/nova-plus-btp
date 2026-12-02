@@ -77,7 +77,7 @@
     {
       title: "Réglages",
       items: [
-        { label: "Exceptions de marge", icon: "alert", page: "/devis.html", hash: ["#exceptions"], grants: ["quotes.exceptions_report"] },
+        { label: "Exceptions de marge", icon: "alert", page: "/devis.html", hash: ["#exceptions"], grants: ["quotes.exceptions_report"], badge: { url: "/api/reports/margin-approvals", key: "approvals", grant: "quotes.margin_approve", title: "devis à valider" } },
         { label: "Objectifs et relances", icon: "sliders", page: "/devis.html", hash: ["#objectifs"], grants: ["goals.manage", "crm.settings"] },
         { label: "Marge et alertes", icon: "sliders", page: "/", hash: ["#reglages"], roles: ["admin"] },
         { label: "Tri des devis PDF", icon: "tag", page: "/", hash: ["#mots-cles"], roles: ["admin", "direction_commerciale", "conducteur_travaux"] },
@@ -153,6 +153,18 @@
       });
     mark();
     window.addEventListener("hashchange", mark);
+
+    // Compteurs (ex. devis sous la marge minimum à valider par le patron).
+    const refreshBadges = () =>
+      flat.filter((item) => item.badge && me.grants.includes(item.badge.grant)).forEach(async (item) => {
+        const link = [...nav.querySelectorAll(".nv-item")].find((node) => node.dataset.nvKey === item.label);
+        if (!link) return;
+        const count = await fetch(item.badge.url, { credentials: "same-origin", cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((data) => (data?.[item.badge.key] || []).length).catch(() => 0);
+        link.querySelector(".nv-badge")?.remove();
+        if (count) link.insertAdjacentHTML("beforeend", `<span class="nv-badge" title="${count} ${escapeHtml(item.badge.title)}">${count}</span>`);
+      });
+    refreshBadges();
+    window.addEventListener("nova:approvals", refreshBadges);
 
     const bar = document.createElement("div");
     bar.className = "nv-bar";

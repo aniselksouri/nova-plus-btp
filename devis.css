@@ -52,14 +52,14 @@ tr.clickable:hover td { background: #fafbff; }
 .save-state.error { color: var(--red); }
 
 .meta-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.meta-grid label, .field { display: grid; gap: 6px; color: #30323b; font-size: 12.5px; font-weight: 680; }
+.meta-grid label, .field { display: grid; gap: 6px; align-content: start; color: #30323b; font-size: 12.5px; font-weight: 680; }
 .meta-grid .span-2 { grid-column: span 2; }
 .schedule-edit { display: grid; gap: 6px; }
 .schedule-edit .row { display: grid; grid-template-columns: minmax(0, 1fr) 84px 32px; gap: 6px; }
 .schedule-edit input { height: 36px; }
 
 .lines-wrap { overflow-x: auto; margin: 0 -22px; padding: 0 22px 6px; }
-.lines { width: 100%; min-width: 1180px; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+.lines { width: 100%; min-width: 1080px; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
 .lines th { position: sticky; top: 0; padding: 0 6px 8px; background: var(--card); color: var(--muted); font-size: 10.5px; font-weight: 740; letter-spacing: 0.04em; text-align: left; text-transform: uppercase; white-space: nowrap; }
 .lines td { padding: 7px 6px; border-top: 1px solid var(--line); vertical-align: top; }
 .lines input, .lines select { height: 32px; padding: 0 8px; border-radius: 8px; font-size: 12.5px; }
@@ -68,6 +68,22 @@ tr.clickable:hover td { background: #fafbff; }
 .lines .label-cell { min-width: 250px; }
 .lines .label-cell input { font-weight: 650; }
 .lines .code { color: var(--muted); font-size: 11px; font-family: var(--mono); }
+.lines .st-cell { display: grid; gap: 4px; min-width: 170px; }
+/* Écrans de portable (≤ 1600 px) : tableau resserré pour garder PU HT et Total HT visibles sans défilement. */
+@media (max-width: 1600px) {
+  .lines-wrap { padding-left: 10px; padding-right: 10px; }
+  .lines th { padding: 0 4px 8px; }
+  .lines td, .lines tr.group td { padding-left: 4px; padding-right: 4px; }
+  .lines input { padding: 0 6px; }
+  .lines select { padding: 0 0 0 6px; font-size: 12px; letter-spacing: -0.01em; }
+  .lines input.n { width: 58px; }
+  .lines input.n.wide { width: 66px; }
+  .lines .label-cell { min-width: 178px; }
+  .lines input[aria-label="Unité"] { width: 48px !important; }
+  .lines select[aria-label="Prestation"] { width: 98px; }
+  .lines .st-cell { min-width: 140px; width: 140px; }
+  .lines select[aria-label="TVA"] { min-width: 60px; }
+}
 .lines tr.group td { padding: 14px 6px 6px; border-top: 0; color: var(--accent); font-size: 13px; font-weight: 780; }
 .lines tr.group .lot-stats { color: var(--muted); font-size: 12px; font-weight: 600; }
 .lines tr.selected td { background: #f6f5ff; }
@@ -164,3 +180,57 @@ dialog.sheet small { color: var(--muted); font-weight: 500; }
 .lib-layout .table td:first-child { max-width: 340px; }
 .lib-layout .table td:first-child .code-cut { max-width: 300px; }
 @media (max-width: 1100px) { .lib-layout { grid-template-columns: minmax(0, 1fr); } }
+/* Phase 2 : budget ST par lot et plancher de marge */
+.budget-st { display: grid; gap: 12px; }
+.budget-st .segmented { width: 100%; }
+.budget-st .segmented button { flex: 1; height: 32px; padding: 0 8px; font-size: 12.5px; }
+.budget-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.budget-row { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line, #e7e8ee); }
+.budget-row:first-child { border-top: 0; }
+.budget-row.off { opacity: 0.45; }
+.budget-row.total { margin-top: 4px; padding: 12px; border: 0; border-radius: 12px; background: var(--surface); }
+.budget-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.budget-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13.5px; line-height: 1.25; }
+.budget-name input { flex: none; width: 16px; height: 16px; margin: 0; }
+.budget-rest { flex: none; font-weight: 800; font-size: 14px; font-variant-numeric: tabular-nums; }
+.budget-rest.ok { color: var(--green); }
+.budget-rest.over { color: var(--red); }
+.budget-figs { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); }
+.budget-figs strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.budget-row small { font-size: 11.5px; }
+.floor { display: grid; gap: 10px; }
+.floor p.blocking, .floor p.warning, .floor p.fine { margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.4; }
+.floor p.blocking { background: var(--red-soft); color: #7d1f31; }
+.floor p.warning { background: var(--yellow-soft); color: #6d4c06; }
+.floor p.fine { background: var(--green-soft); color: #0b6b54; }
+
+/* Éditeur : sous 1 680 px, le récapitulatif passe sous les lignes pour que le tableau tienne en largeur. */
+@media (max-width: 1680px) {
+  .editor { grid-template-columns: minmax(0, 1fr); }
+  .summary { position: static; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
+}
+.summary .totals .big.margin-bad dd { color: var(--red); }
+.summary .totals .big.margin-good dd { color: var(--green); }
+.floor { border: 1px solid #f1d58a; }
+.floor.cleared { border-color: #a8dcc9; }
+.floor .floor-figs { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 13px; color: var(--muted); }
+.floor .floor-figs strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.floor .floor-figs .bad { color: var(--red); }
+.floor .actions { display: flex; gap: 8px; }
+.pending-approvals { display: grid; gap: 8px; margin-bottom: 18px; }
+.pending-approvals h3 { margin: 0; }
+.summary > .save-state { grid-column: 1 / -1; }
+
+/* ---------- Jauge de marge (commerciale, assistante) ---------- */
+.gauge-card .gauge-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 8px; }
+.gauge-card .gauge-bar span { height: 10px; border-radius: 99px; background: #eceef4; }
+.gauge-card .gauge-bar span.on.bad { background: var(--red); }
+.gauge-card .gauge-bar span.on.warn { background: #e8a317; }
+.gauge-card .gauge-bar span.on.ok { background: var(--green); }
+.gauge-card .gauge-label { margin: 0; font-size: 15px; font-weight: 760; }
+.gauge-card.bad .gauge-label { color: var(--red); }
+.gauge-card.warn .gauge-label { color: #a86a00; }
+.gauge-card.ok .gauge-label { color: var(--green); }
+.reason-inline { display: grid; gap: 4px; margin-top: 6px; color: var(--red); font-size: 11px; font-weight: 700; }
+.reason-inline input { height: 30px; font-size: 12.5px; font-weight: 500; }
+.reason-inline.filled { color: var(--muted); }

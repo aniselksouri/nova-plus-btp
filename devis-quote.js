@@ -6,11 +6,11 @@
 (() => {
   const { P, el, fill, api, can, money, pct, fr, dateFr, dateTimeFr, options, toast, fail, busy, filePayload, statusBadge, setTitle, sheet, field, input, numberInput, signaturePad, libraryPicker, stat, views, view } = window.ND;
 
-  const MODE_LABELS = { both: "MO + fourniture", labor: "Main-d'œuvre", supply: "Fourniture" };
+  const MODE_LABELS = { both: "MO + fourn.", labor: "MO seule", supply: "Fourn. seule" };
   const SCOPE_LABELS = { labor: "ST : main-d'œuvre", both: "ST : MO + fourniture", supply: "ST : fourniture", none: "MO interne" };
   const EVENT_LABELS = { generated: "Document généré", sent: "Marqué envoyé", opened: "Ouvert", signed: "Signé", refused: "Refusé", reminder: "Relance", uploaded: "Document déposé" };
   const RERENDER = ["laborCost", "laborPriceOverride", "supplyPriceOverride", "supplyPublicPrice", "laborMargin", "supplyMargin"];
-  const NUMERIC = ["quantity", "laborCost", "laborMargin", "supplyProCost", "supplyMargin", "supplyPublicPrice", "laborPriceOverride", "supplyPriceOverride"];
+  const NUMERIC = ["unitPrice", "quantity", "laborCost", "laborMargin", "supplyProCost", "supplyMargin", "supplyPublicPrice", "laborPriceOverride", "supplyPriceOverride"];
 
   let keySeq = 0;
   const withKey = (line) => ({ ...line, _k: line._k || `k${++keySeq}` });
@@ -25,6 +25,11 @@
     const costs = quote.canSeeCosts;
     const vatRates = ctx.company.billing.vatRates || [20, 10, 5.5];
     const minimumNet = ctx.company.margins.minimumNet;
+    // Budget ST par lot : patron uniquement (le serveur ne l'envoie qu'à lui).
+    const seesBudget = can("quotes.st_budget") && costs;
+    const targetMargin = seesBudget ? (ctx.company.margins.target ?? ctx.company.margins.labor) : null;
+    let budgetMode = "lot"; // « lot » ou « group » (tout à une entreprise)
+    let budgetPick = null; // lots cochés en mode entreprise (null = tous)
 
     // ---------- État et sauvegarde ----------
     let lines = quote.lines.map(withKey);
@@ -110,9 +115,18 @@
     }
 
     function computed() {
+      if (!costs && editable) {
+        // Pas de coûts côté navigateur : totaux de ligne recalculés localement, le reste vient du serveur.
+        const server = quote.computed || {};
+        return { ...server, lines: lines.map((line, index) => {
+          const r = server.lines?.[index] || {};
+          const unitPrice = P.num(line.unitPrice) ?? r.unitPrice ?? 0;
+          return { ...r, unitPrice, sale: P.round2(unitPrice * (P.num(line.quantity) || 0)) };
+        }) };
+      }
       if (!costs || !editable) return quote.computed;
       const enriched = lines.map((line) => ({ ...line, subcontractorBlocked: line.subcontractorId ? Boolean(stById.get(line.subcontractorId)?.compliance?.blocked) : false }));
-      const result = P.computeQuote({ lines: enriched, commissionRate: quote.commissionRate }, { minimumNetMargin: minimumNet, frozen: quote.status === "signed" });
+      const result = P.computeQuote({ lines: enriched, commissionRate: quote.commissionRate }, { minimumNetMargin: minimumNet, targetMargin, frozen: quote.status === "signed" });
       if (!quote.canSeeCommission) Object.assign(result, { commission: null, net: null, netRate: null, commissionRate: null });
       return result;
     }
@@ -157,7 +171,10 @@
       if (quote.withdrawalUntil) info.push(`Délai de rétractation jusqu'au ${dateFr(quote.withdrawalUntil)}${quote.earlyStartRequested ? " (démarrage anticipé demandé par le client)" : ""}.`);
       if (quote.status === "refused") info.push(`Refusé le ${dateFr(quote.refusedAt)}${quote.refusalReason ? ` : ${quote.refusalReason}` : ""}.`);
       if (quote.status === "superseded") info.push("Remplacé par une version plus récente.");
-      if (quote.forced) info.push("Signature forcée par l'administrateur malgré une alerte bloquante.");
+      const approval = quote.marginApproval;
+      if (approval?.status === "approved" && quote.status === "signed") info.push(`Marge sous le minimum validée par ${approval.decidedByName || "le patron"}${approval.reason ? ` · motif : ${approval.reason}` : ""}.`);
+      const warnings = [];
+      if (quote.forced) warnings.push("Signature forcée par l'administrateur malgré une alerte bloquante.");
       const siblings = quote.siblings.filter((s) => s.amendmentNo === quote.amendmentNo);
       fill(head, 
         el("div", { class: "card-head row" }, [
@@ -170,7 +187,10 @@
           ]),
           el("div", { class: "actions" }, actions),
         ]),
-        info.length ? el("div", { class: "alerts" }, info.map((message) => el("p", { class: quote.status === "refused" ? "warning" : "fine", text: message }))) : null,
+        info.length || warnings.length ? el("div", { class: "alerts" }, [
+          ...info.map((message) => el("p", { class: quote.status === "refused" ? "warning" : "fine", text: message })),
+          ...warnings.map((message) => el("p", { class: "warning", text: message })),
+        ]) : null,
       );
     }
 
@@ -341,7 +361,7 @@
       const lotStats = new Map((result.lots || []).map((lot) => [lot.name, lot]));
       const columns = costs
         ? ["", "Ouvrage", "Qté", "Unité", "Prestation", "Sous-traitant", "Coût MO", "Marge MO", "Fourn. pro", "Marge F.", "TVA", "PU HT", "Total HT", ""]
-        : ["Ouvrage", "Qté", "Unité", "TVA", "PU HT", "Total HT"];
+        : ["Ouvrage", "Qté", "Unité", "TVA", "PU HT", "Total HT", ""];
       const rows = [];
       for (const lot of lotOrder()) {
         const stats = lotStats.get(lot);
@@ -362,10 +382,10 @@
 
       fill(linesCard, 
         el("div", { class: "card-head row" }, [
-          el("div", {}, [el("h2", { text: "Ouvrages" }), costs ? el("p", { class: "muted small", text: "Vente = coût ÷ (1 − marge). Le prix ST vient de la grille signée du sous-traitant ; tout écart exige un motif." }) : null]),
+          el("div", {}, [el("h2", { text: "Ouvrages" }), costs ? el("p", { class: "muted small", text: "Vente = coût ÷ (1 − marge). Le prix ST vient de la grille signée du sous-traitant ; tout écart exige un motif." }) : editable ? el("p", { class: "muted small", text: "Prix de la bibliothèque. Une remise se fait sur le prix unitaire, avec un motif ; la jauge indique si la marge reste suffisante." }) : null]),
           editable ? el("div", { class: "actions" }, [
             el("button", { class: "secondary", type: "button", text: "Ligne libre", onclick: addFreeLine }),
-            el("button", { class: "secondary", type: "button", text: "Marge du devis", onclick: () => marginSheet(lines, "devis entier") }),
+            costs ? el("button", { class: "secondary", type: "button", text: "Marge du devis", onclick: () => marginSheet(lines, "devis entier") }) : null,
             el("button", { class: "primary", type: "button", text: "Ajouter depuis la bibliothèque", onclick: addFromLibrary }),
           ]) : null,
         ]),
@@ -389,13 +409,30 @@
 
     function lineRows(line, result, span) {
       if (!costs) {
+        // Vue commerciale (cahier des charges § 3.2) : quantités, TVA et prix de vente ; jamais les coûts.
+        if (!editable) {
+          return [el("tr", {}, [
+            el("td", { class: "label-cell" }, [el("strong", { text: line.label }), line.description ? el("span", { class: "sub muted small", text: line.description }) : null]),
+            el("td", { class: "computed", text: fr(line.quantity) }),
+            el("td", { text: line.unit }),
+            el("td", { text: `${fr(line.vatRate)} %` }),
+            el("td", { class: "computed", text: money(result?.unitPrice) }),
+            el("td", { class: "computed strong", text: money(result?.sale) }),
+            el("td", {}),
+          ])];
+        }
+        const price = bindLine(numberInput(line.unitPrice ?? result?.unitPrice, { class: "n wide", "aria-label": "Prix unitaire HT" }), line, "unitPrice");
+        const reason = result?.needsReason
+          ? el("label", { class: `reason-inline${line.exceptionReason ? " filled" : ""}` }, [el("span", { text: line.exceptionReason ? "Motif du prix" : "Motif du prix (obligatoire)" }), bindLine(input({ value: line.exceptionReason || "", placeholder: "Ex. remise client fidèle", "aria-label": "Motif du prix" }), line, "exceptionReason")])
+          : null;
         return [el("tr", {}, [
-          el("td", { class: "label-cell" }, [el("strong", { text: line.label }), line.description ? el("span", { class: "sub muted small", text: line.description }) : null]),
-          el("td", { class: "computed", text: fr(line.quantity) }),
-          el("td", { text: line.unit }),
-          el("td", { text: `${fr(line.vatRate)} %` }),
-          el("td", { class: "computed", text: money(result?.unitPrice) }),
-          el("td", { class: "computed strong", text: money(result?.sale) }),
+          el("td", { class: "label-cell" }, [bindLine(input({ value: line.label, "aria-label": "Libellé" }), line, "label"), line.code ? el("span", { class: "code code-cut wide", title: line.code, text: line.code }) : null, reason]),
+          el("td", {}, bindLine(numberInput(line.quantity, { class: "n", "aria-label": "Quantité" }), line, "quantity")),
+          el("td", {}, bindLine(input({ value: line.unit, style: "width:62px", "aria-label": "Unité" }), line, "unit")),
+          el("td", {}, bindLine(el("select", { "aria-label": "TVA" }, options(vatRates.map((rate) => [rate, `${fr(rate)} %`]), line.vatRate)), line, "vatRate", { numeric: true })),
+          el("td", {}, price),
+          el("td", { class: "computed strong", dataset: { out: `${line._k}:total` } }),
+          el("td", { class: "nowrap" }, el("button", { class: "icon-btn", type: "button", title: "Supprimer", "aria-label": "Supprimer la ligne", text: "×", onclick: () => removeLines([line._k]) })),
         ])];
       }
       const d = !editable;
@@ -417,7 +454,7 @@
         el("td", {}, bindLine(numberInput(line.quantity, { class: "n", disabled: d, "aria-label": "Quantité" }), line, "quantity")),
         el("td", {}, bindLine(input({ value: line.unit, disabled: d, style: "width:62px", "aria-label": "Unité" }), line, "unit")),
         el("td", {}, bindLine(el("select", { disabled: d, "aria-label": "Prestation" }, options(Object.entries(MODE_LABELS), line.mode)), line, "mode", { structural: true })),
-        el("td", {}, el("div", { style: "display:grid;gap:4px;min-width:170px" }, [stSelect, scope])),
+        el("td", {}, el("div", { class: "st-cell" }, [stSelect, scope])),
         el("td", {}, withLabor ? [bindLine(numberInput(line.laborCost, { class: "n wide", disabled: d, "aria-label": "Coût main-d'œuvre unitaire" }), line, "laborCost"), costTag(line, result)] : el("span", { class: "muted", text: "—" })),
         el("td", {}, withLabor ? [bindLine(numberInput(line.laborMargin, { class: "n", disabled: d, "aria-label": "Marge prestation %" }), line, "laborMargin"), el("span", { class: "cost-tag", text: `→ ${money(result.laborUnit)}` })] : el("span", { class: "muted", text: "—" })),
         el("td", {}, withSupply ? bindLine(numberInput(line.supplyProCost, { class: "n wide", disabled: d, "aria-label": "Coût fourniture pro" }), line, "supplyProCost") : el("span", { class: "muted", text: "—" })),
@@ -560,7 +597,7 @@
     }
 
     async function addFromLibrary() {
-      const choice = await libraryPicker({ withSubcontractor: true, subcontractors });
+      const choice = await libraryPicker({ withSubcontractor: costs, subcontractors });
       if (!choice) return;
       try {
         await flush();
@@ -613,7 +650,7 @@
         const good = (rate) => (rate >= minimumNet ? "margin-good" : "margin-bad");
         const margins = el("dl", { class: "totals" }, [
           el("div", {}, [el("dt", { text: "Coût ST + fournitures" }), el("dd", { text: money(result.cost) })]),
-          el("div", { class: good(result.marginRate) }, [el("dt", { text: "Marge brute" }), el("dd", { text: `${money(result.margin)} · ${pct(result.marginRate)}` })]),
+          el("div", {}, [el("dt", { text: "Marge brute" }), el("dd", { text: `${money(result.margin)} · ${pct(result.marginRate)}` })]),
           el("div", {}, [el("dt", { text: "Main-d'œuvre" }), el("dd", { text: result.laborSale ? pct(((result.laborSale - result.laborCost) / result.laborSale) * 100) : "—" })]),
           el("div", {}, [el("dt", { text: "Fournitures" }), el("dd", { text: result.supplySale ? pct(((result.supplySale - result.supplyCost) / result.supplySale) * 100) : "—" })]),
           result.commission !== null && result.commission !== undefined ? el("div", {}, [el("dt", { text: `Commission ${fr(result.commissionRate)} %` }), el("dd", { text: `− ${money(result.commission)}` })]) : null,
@@ -621,6 +658,11 @@
         ]);
         blocks.push(el("section", { class: "card" }, [el("h3", { text: "Rentabilité (interne)" }), margins, el("p", { class: "muted small", text: `Minimum fixé : ${fr(minimumNet)} % de marge nette.` })]));
       }
+      if (!costs && result.gauge && quote.status !== "signed") blocks.push(gaugeCard(result.gauge));
+      if (seesBudget && result.lots?.some((lot) => lot.budget)) blocks.push(budgetCard(result));
+      // Décision à prendre : la carte du plancher de marge passe en tête du récapitulatif.
+      const floor = floorCard(result);
+      if (floor) blocks.unshift(floor);
       const alerts = result.alerts || [];
       if (costs) {
         blocks.push(el("section", { class: "card" }, [
@@ -628,11 +670,147 @@
           el("div", { class: "alerts" }, alerts.length ? alerts.map((alert) => el("p", { class: alert.level, text: alert.message })) : [el("p", { class: "fine", text: "Prix ST validés, marges au-dessus du minimum." })]),
           result.blocking?.length && editable ? el("p", { class: "muted small", text: "Les alertes rouges bloquent la signature." }) : null,
         ]));
+      } else if (result.blocking?.length && ["draft", "sent"].includes(quote.status)) {
+        // Commerciale : ce qui bloque la signature, sans montant.
+        blocks.push(el("section", { class: "card" }, [
+          el("h3", { text: `À régler avant signature (${result.blocking.length})` }),
+          el("div", { class: "alerts" }, result.blocking.map((alert) => el("p", { class: "blocking", text: alert.message }))),
+          el("p", { class: "muted small", text: alert0(result.blocking) }),
+        ]));
       }
       saveStateNode = el("p", { class: "save-state", role: "status" });
       blocks.push(saveStateNode);
       fill(summary, ...blocks);
       renderSaveState();
+    }
+
+    // ---------- Jauge de marge (cahier des charges § 3.2 : commerciale et assistante) ----------
+    // Déclarations hoistées : appelées par renderSummary(), défini plus haut.
+    function gaugeCard(gauge) {
+      const GAUGE = {
+        ok: { label: "Marge visée atteinte", hint: "Le devis peut partir." },
+        warn: { label: "Marge correcte, sous l'objectif", hint: "Évitez une remise supplémentaire." },
+        bad: { label: "Marge sous le minimum", hint: "Le devis ne part pas sans la validation du patron." },
+      };
+      // Sous le minimum mais validé par le patron (validation toujours couverte) : le devis peut partir.
+      const approved = gauge.level === "bad" && quote.marginApproval?.status === "approved" && quote.marginApprovalHolds === true;
+      const info = approved ? { label: GAUGE.bad.label, hint: "Validée par le patron : le devis peut partir." } : GAUGE[gauge.level] || GAUGE.warn;
+      return el("section", { class: `card gauge-card ${gauge.level}` }, [
+        el("h3", { text: "Marge du devis" }),
+        el("div", { class: "gauge-bar", role: "img", "aria-label": info.label }, ["bad", "warn", "ok"].map((level) => el("span", { class: level === gauge.level ? `on ${level}` : level }))),
+        el("p", { class: "gauge-label", text: info.label }),
+        el("p", { class: "muted small", text: info.hint }),
+      ]);
+    }
+    function alert0(blocking) {
+      return blocking.some((alert) => alert.code === "reason_missing")
+        ? "Indiquez le motif sous la ligne concernée. Les prix sous-traitant sont réglés par le patron ou l'assistante."
+        : "Les prix sous-traitant sont réglés par le patron ou l'assistante avant la signature.";
+    }
+
+    // ---------- Budget sous-traitant par lot (cahier des charges § 6) ----------
+    function budgetCard(result) {
+      const lots = result.lots.filter((lot) => lot.budget);
+      const signed = (value) => (Math.abs(value) < 1 ? "≈ 0 €" : `${value > 0 ? "+" : ""}${money(value)}`);
+      const toggle = el("div", { class: "segmented", role: "group", "aria-label": "Mode de calcul" }, [
+        ["lot", "Par lot"],
+        ["group", "Tout à une entreprise"],
+      ].map(([mode, label]) => el("button", { type: "button", "aria-pressed": String(budgetMode === mode), text: label, onclick: () => { budgetMode = mode; updateComputed(); } })));
+      const picked = (lot) => !budgetPick || budgetPick.includes(lot.name);
+      const row = (name, b, { check = null, total = false, off = false } = {}) => el("li", { class: `budget-row${total ? " total" : ""}${off ? " off" : ""}` }, [
+        el("div", { class: "budget-top" }, [
+          el("span", { class: "budget-name" }, [check, name]),
+          el("span", { class: `budget-rest ${b.status}`, text: signed(b.remaining) }),
+        ]),
+        el("div", { class: "budget-figs" }, [
+          el("span", {}, ["Budget max ", el("strong", { text: money(b.max) })]),
+          el("span", {}, ["Prix ST ", el("strong", { text: money(b.stCost) })]),
+        ]),
+        !total && b.ownCost ? el("small", { class: "muted", text: `Vente ${money(b.sale)} · matériaux fournis ${money(b.ownCost)}` }) : !total ? el("small", { class: "muted", text: `Vente ${money(b.sale)}` }) : null,
+      ]);
+      const items = lots.map((lot) => {
+        const check = budgetMode === "group" ? el("input", { type: "checkbox", checked: picked(lot), "aria-label": `Inclure ${lot.name}`, onchange: (event) => {
+          const current = new Set(budgetPick || lots.map((item) => item.name));
+          event.target.checked ? current.add(lot.name) : current.delete(lot.name);
+          budgetPick = [...current];
+          updateComputed();
+        } }) : null;
+        return row(lot.name, lot.budget, { check, off: budgetMode === "group" && !picked(lot) });
+      });
+      if (budgetMode === "group") {
+        const group = P.groupBudget(lots, budgetPick);
+        items.push(row(`Une seule entreprise · ${group.lots.length} lot${group.lots.length > 1 ? "s" : ""}`, group, { total: true }));
+      }
+      return el("section", { class: "card budget-st" }, [
+        el("h3", { text: "Budget sous-traitant" }),
+        toggle,
+        el("ul", { class: "budget-list" }, items),
+        el("p", { class: "muted small", text: `Budget max = vente HT − marge visée ${fr(result.targetMargin)} % − matériaux fournis − commission. Prix ST : grille du sous-traitant choisi, sinon coût de référence. Visible par le patron uniquement.` }),
+      ]);
+    }
+
+    // ---------- Plancher de marge : validation du patron ----------
+    function floorCard(result) {
+      const below = (result.alerts || []).some((alert) => alert.code === "net_margin") || result.gauge?.level === "bad";
+      if (!["draft", "sent"].includes(quote.status) || !below) return null;
+      const approval = quote.marginApproval;
+      const known = result.netRate !== null && result.netRate !== undefined;
+      // Sans les montants (commerciale), le serveur indique si la validation couvre encore la marge actuelle.
+      const still = approval?.status === "approved" && (known ? result.netRate >= Number(approval.netRate) - 0.01 : quote.marginApprovalHolds === true);
+      // Commerciale : la jauge dit déjà « Marge sous le minimum » ; cette carte porte l'action.
+      const parts = [el("h3", { text: known ? "Marge sous le minimum" : "Validation du patron" })];
+      if (result.netRate !== null && result.netRate !== undefined) {
+        const missing = P.round2(((minimumNet - result.netRate) * result.sale) / 100);
+        parts.push(el("p", { class: "floor-figs" }, [
+          el("span", {}, ["Marge nette ", el("strong", { class: "bad", text: pct(result.netRate) })]),
+          el("span", {}, ["Minimum ", el("strong", { text: pct(minimumNet) })]),
+          missing > 0 ? el("span", {}, ["Manque ", el("strong", { text: money(missing) })]) : null,
+        ]));
+      }
+      if (still) {
+        parts.push(el("p", { class: "fine", text: `Validé par ${approval.decidedByName || "le patron"}${approval.reason ? ` · motif : ${approval.reason}` : ""}.` }));
+      } else if (approval?.status === "requested") {
+        parts.push(el("p", { class: "warning", text: `Validation demandée par ${approval.requestedByName || "le commercial"} : ${approval.reason}` }));
+        if (can("quotes.margin_approve")) {
+          const note = input({ placeholder: "Commentaire (facultatif)" });
+          parts.push(note, el("div", { class: "actions" }, [
+            el("button", { class: "primary", type: "button", text: "Valider", onclick: (event) => decide(event.currentTarget, true, note.value) }),
+            el("button", { class: "secondary", type: "button", text: "Refuser", onclick: (event) => decide(event.currentTarget, false, note.value) }),
+          ]));
+        } else parts.push(el("p", { class: "muted small", text: "Le devis ne peut pas partir avant la réponse du patron." }));
+      } else {
+        if (approval?.status === "refused") parts.push(el("p", { class: "blocking", text: `Refusé par ${approval.decidedByName || "le patron"}${approval.note ? ` : ${approval.note}` : ""}. Remontez la marge ou redemandez.` }));
+        else if (approval?.status === "approved") parts.push(el("p", { class: "warning", text: approval.netRate !== null && approval.netRate !== undefined ? `La marge a baissé depuis la validation (${fr(approval.netRate)} %).` : "Le prix a baissé depuis la validation : il faut la redemander." }));
+        if (can("quotes.margin_approve")) parts.push(el("p", { class: "muted small", text: "Vous êtes administrateur : l'envoi ou la signature vaut validation et part dans les exceptions." }));
+        else if (can("quotes.write")) parts.push(
+          el("p", { class: "muted small", text: "Sous le minimum, le devis ne part pas sans la validation du patron. Le motif apparaît dans les exceptions." }),
+          el("button", { class: "secondary", type: "button", text: "Demander la validation", onclick: requestSheet }),
+        );
+      }
+      return el("section", { class: `card floor${still ? " cleared" : ""}` }, parts);
+    }
+
+    function requestSheet() {
+      const reason = el("textarea", { rows: 3, placeholder: "Client fidèle, chantier vitrine, alignement concurrent…" });
+      sheet({
+        title: "Demander la validation du patron",
+        body: [field("Motif (obligatoire)", reason, "Il apparaîtra dans le rapport des exceptions.")],
+        actions: [{ label: "Envoyer la demande", onClick: async () => {
+          await flush();
+          ({ quote } = await api(`/api/quotes/${id}/margin-approval`, { method: "POST", body: { reason: reason.value } }));
+          toast("Demande envoyée au patron.");
+          updateComputed();
+        } }],
+      });
+    }
+
+    async function decide(button, approve, note) {
+      await busy(button, async () => {
+        ({ quote } = await api(`/api/quotes/${id}/margin-approval/decide`, { method: "POST", body: { approve, note } }));
+        toast(approve ? "Marge validée : le devis peut partir." : "Demande refusée.");
+        window.dispatchEvent(new Event("nova:approvals"));
+        updateComputed();
+      }).catch(fail);
     }
 
     // ---------- Après signature : bons de commande et historique ----------

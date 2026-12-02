@@ -215,8 +215,9 @@ test("ligne sans prix ST validé : signature bloquée, forçage réservé à l'a
   assert.equal(dossier.commercialId, commercial.user.id, "dossier rattaché au commercial");
   const { quote } = ok(await commercial.client.post(`/api/dossiers/${dossier.id}/quotes`, {}));
   const q = ok(await commercial.client.post(`/api/quotes/${quote.id}/lines-from-library`, { itemIds: [byCode["PEI-01"].id] })).quote;
-  assert.equal(q.computed.blocking[0].code, "no_st_price");
-  assert.equal(q.lines[0].laborCost, 9.5, "coût de référence de la bibliothèque en attendant la grille");
+  assert.equal(q.computed.blocking[0].code, "no_st_price", "la commerciale voit ce qui bloque la signature");
+  assert.equal(q.lines[0].laborCost, undefined, "sans le coût (jauge seule, cahier des charges § 3.2)");
+  assert.equal(ok(await admin.get(`/api/quotes/${quote.id}`)).quote.lines[0].laborCost, 9.5, "coût de référence de la bibliothèque en attendant la grille");
   const refused = await commercial.client.post(`/api/quotes/${quote.id}/sign`, { signatureImage: PNG, accepted: true, force: true });
   assert.equal(refused.status, 409);
   assert.equal(refused.data.code, "quote_blocked");

@@ -9,9 +9,10 @@
   // ---------- Bibliothèque ----------
 
   views.library = async () => {
-    setTitle("Bibliothèque d'ouvrages", "Prix de référence, unités, marges par lot", "bibliotheque");
+    setTitle("Bibliothèque d'ouvrages", can("quotes.costs") ? "Prix de référence, unités, marges par lot" : "Prix de vente, unités et TVA par lot", "bibliotheque");
     const writable = can("library.write");
     const margins = can("library.margins");
+    const blind = !can("quotes.costs"); // commerciale : prix de vente, jamais les coûts (cahier des charges § 3.2)
     let lots = [];
     let currentLot = "";
     const search = input({ type: "search", placeholder: "Code, libellé, fournisseur…", "aria-label": "Rechercher un ouvrage" });
@@ -47,7 +48,7 @@
         return;
       }
       fill(itemsBody, el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
-        el("thead", {}, el("tr", {}, ["Ouvrage", "Unité", "Coût ST", "Fourniture pro / public", margins ? "Marges" : null, "TVA", ""].filter((v) => v !== null).map((label, index) => el("th", { class: index === 2 || index === 3 ? "num" : "", text: label })))),
+        el("thead", {}, el("tr", {}, (blind ? ["Ouvrage", "Unité", "Prix de vente HT", null, null, "TVA", ""] : ["Ouvrage", "Unité", "Coût ST", "Fourniture pro / public", margins ? "Marges" : null, "TVA", ""]).filter((v) => v !== null).map((label, index) => el("th", { class: index === 2 || index === 3 ? "num" : "", text: label })))),
         el("tbody", {}, items.map((item) => el("tr", { class: item.archived ? "inactive" : "" }, [
           el("td", {}, [
             el("strong", { text: item.label }),
@@ -57,12 +58,12 @@
             el("span", { class: "sub", text: [item.lotName, item.supplier, item.toReview && item.reviewNote ? `à vérifier : ${item.reviewNote}` : ""].filter(Boolean).join(" · ") }),
           ]),
           el("td", { text: item.unit }),
-          el("td", { class: "num", text: money(item.laborCost) }),
-          el("td", { class: "num", text: `${money(item.supplyProPrice)} / ${money(item.supplyPublicPrice)}` }),
+          blind ? el("td", { class: "num strong", text: money(item.salePrice) }) : el("td", { class: "num", text: money(item.laborCost) }),
+          blind ? null : el("td", { class: "num", text: `${money(item.supplyProPrice)} / ${money(item.supplyPublicPrice)}` }),
           margins ? el("td", { class: "nowrap muted", text: `MO ${item.laborMargin !== null ? pct(item.laborMargin) : "lot"} · F ${item.supplyMargin !== null ? pct(item.supplyMargin) : "lot"}` }) : null,
           el("td", { class: "nowrap", title: item.vatRate !== null ? "" : "TVA par défaut de l'entreprise", text: item.vatRate !== null ? `${fr(item.vatRate)} %` : "—" }),
           el("td", { class: "actions nowrap" }, [
-            el("button", { class: "secondary mini", type: "button", text: "Comparer", title: "Comparer les prix des sous-traitants", onclick: () => compareSheet(item) }),
+            blind ? null : el("button", { class: "secondary mini", type: "button", text: "Comparer", title: "Comparer les prix des sous-traitants", onclick: () => compareSheet(item) }),
             writable ? el("button", { class: "secondary mini", type: "button", text: "Modifier", onclick: async () => itemSheet((await api(`/api/library/items/${item.id}`).catch(() => null))?.item || item) }) : null,
           ]),
         ]))),
@@ -217,7 +218,7 @@
             el("div", { class: "grow" }, search),
             statusFilter,
             el("label", { class: "check inline" }, [reviewFilter, el("span", { text: "À vérifier" })]),
-            el("a", { class: "secondary", href: "/api/library/export.csv", text: "Exporter" }),
+            blind ? null : el("a", { class: "secondary", href: "/api/library/export.csv", text: "Exporter" }),
             writable ? el("button", { class: "secondary", type: "button", text: "Importer un CSV", onclick: importSheet }) : null,
             writable ? el("button", { class: "primary", type: "button", text: "Nouvel ouvrage", onclick: () => itemSheet() }) : null,
           ]),

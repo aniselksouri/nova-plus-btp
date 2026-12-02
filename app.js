@@ -921,6 +921,13 @@ function renderLotSubcontractorSelect() {
   elements.lotSubcontractorSelect.innerHTML = subcontractorOptions("");
 }
 
+// Budget ST max figé à la signature du devis (patron uniquement, cahier des charges § 3.2 et § 6).
+function renderStBudget(lot) {
+  if (lot.stBudget === undefined || lot.stBudget === null || window.NovaSession?.user?.role !== "admin") return "";
+  const remaining = Number(lot.stBudget) - Number(lot.labor || 0);
+  return `<span class="st-budget ${remaining >= 0 ? "ok" : "over"}" title="Budget ST max = vente HT − marge visée${lot.targetMargin ? ` ${lot.targetMargin} %` : ""} − matériaux − commission">Budget ST max ${money(lot.stBudget)}<br>${remaining >= 0 ? "Reste" : "Dépassement"} ${remaining >= 0 ? "+" : "−"}${money(Math.abs(remaining))}</span>`;
+}
+
 function renderLots() {
   const project = activeProject();
   elements.lotsTable.innerHTML = "";
@@ -978,6 +985,7 @@ function renderLots() {
               <option value="subcontractor"${currentLaborType === "subcontractor" ? " selected" : ""}>Sous-traitant</option>
             </select>
           </label>
+          ${renderStBudget(lot)}
           <label class="select-shell subcontractor-shell">
             <span>Sous-traitant</span>
             <select data-lot-id="${lot.id}" data-lot-field="subcontractorId" ${currentLaborType === "subcontractor" ? "" : "disabled"} aria-label="Sous-traitant ${lot.name}">
