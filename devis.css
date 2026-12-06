@@ -234,3 +234,153 @@ dialog.sheet small { color: var(--muted); font-weight: 500; }
 .reason-inline { display: grid; gap: 4px; margin-top: 6px; color: var(--red); font-size: 11px; font-weight: 700; }
 .reason-inline input { height: 30px; font-size: 12.5px; font-weight: 500; }
 .reason-inline.filled { color: var(--muted); }
+
+/* Attribution des lots aux sous-traitants */
+.assign-card .table td .sub { display: block; }
+.assign-card tr.dim td { opacity: 0.55; }
+.assign-form { display: grid; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.assign-form h3 { margin: 0; font-size: 14px; }
+.chip-checks { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-check { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; font-weight: 650; cursor: pointer; }
+.chip-check input { width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+.chip-check:has(input:checked) { border-color: var(--accent); background: var(--accent-soft, #efeefe); }
+.fields-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.assign-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.assign-status { margin: 0; }
+.ok-text { color: var(--green, #0b6b54); }
+@media (max-width: 900px) { .fields-4 { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) { .fields-4 { grid-template-columns: 1fr; } .assign-foot .primary { width: 100%; } }
+.assign-card p.fine { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--green-soft); color: #0b6b54; font-size: 13px; }
+.assign-card p.waiting { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--yellow-soft); color: #6d4c06; font-size: 13px; }
+/* Mobile : attributions et bons de commande en fiches plutôt qu'en tableau à faire défiler. */
+@media (max-width: 680px) {
+  .table.assignments thead, .table.orders thead { display: none; }
+  .table.assignments, .table.orders, .table.assignments tbody, .table.orders tbody { display: block; min-width: 0; width: 100%; }
+  .table.assignments tr, .table.orders tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .table.assignments td, .table.orders td { display: block; padding: 0; border: 0; min-width: 0; white-space: normal; }
+  .table.assignments td:nth-child(1) { grid-column: 1; grid-row: 1; }
+  .table.assignments td:nth-child(3) { grid-column: 2; grid-row: 1; text-align: right; }
+  .table.assignments td:nth-child(2), .table.assignments td:nth-child(4), .table.assignments td:nth-child(5) { grid-column: 1 / -1; }
+  .table.orders td:nth-child(1) { grid-column: 1; grid-row: 1; font-weight: 700; overflow-wrap: anywhere; }
+  .table.orders td:nth-child(4) { grid-column: 2; grid-row: 1; text-align: right; font-weight: 700; }
+  .table.orders td:nth-child(2), .table.orders td:nth-child(3), .table.orders td:nth-child(5) { grid-column: 1 / -1; }
+  .table.assignments td.actions, .table.orders td.actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+  .table.assignments td.actions:empty, .table.orders td.actions:empty { display: none; }
+}
+/* Contrats de sous-traitance */
+.siret-row { display: flex; gap: 8px; }
+.siret-row input { flex: 1; min-width: 0; }
+.siret-row button { flex: none; }
+.contract-state.draft { color: #8a5a00; }
+.contract-state.sent { color: var(--accent); }
+.contract-state.signed { color: #0b6b54; }
+.contract-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.contract-steps { list-style: none; margin: 4px 0; padding: 0; display: grid; gap: 8px; }
+.contract-steps li { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--muted); }
+.contract-steps li.done { color: var(--ink, inherit); }
+.contract-steps .dot { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; font-size: 12px; font-weight: 800; line-height: 1; }
+.contract-steps li.done .dot { background: var(--green, #12a37f); border-color: transparent; color: #fff; }
+.contract-steps small { color: var(--muted); }
+.contract-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 18px; margin: 0; padding: 14px; border-radius: 14px; background: var(--soft, #f4f5f8); }
+.contract-facts div { display: block; padding: 0; border: 0; }
+.contract-facts dt { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.contract-facts dd { margin: 3px 0 0; font-size: 13.5px; text-align: left; }
+.contract-dates { align-items: start; }
+
+/* Conformité ST et PV de fin de chantier (§ 9-10) */
+.stat.warn strong { color: #a86a00; }
+.table.compliance td { vertical-align: top; }
+.strong-link { font-weight: 750; color: var(--ink); text-decoration: none; }
+.strong-link:hover { color: var(--accent); text-decoration: underline; }
+.issue-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.issue-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 13px; }
+.issue-list small { color: var(--muted); }
+.contract-state.reserves { color: #8a5a00; }
+.reserve-list { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.reserve-list h4 { margin: 0 0 6px; font-size: 13px; }
+.reserve-list ul, .reserve-list.plain { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.reserve-list.plain { border: 0; padding: 0 0 0 18px; }
+.reserve-list small { color: var(--muted); }
+fieldset.choice { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+fieldset.choice legend { font-size: 12px; font-weight: 680; color: var(--muted); margin-bottom: 6px; padding: 0; }
+.reserves-block { display: grid; gap: 8px; }
+.reserves-block[hidden] { display: none; }
+.reserve-rows { display: grid; gap: 8px; }
+.reserve-row { display: grid; grid-template-columns: 1fr 1.6fr 150px; gap: 8px; }
+.reserves-block .link { justify-self: start; }
+.reserves-block .hint { color: var(--muted); font-size: 12px; }
+@media (max-width: 640px) {
+  .reserve-row { grid-template-columns: 1fr; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .table.compliance thead { display: none; }
+  .table.compliance tr { display: grid; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .table.compliance td { border: 0; padding: 0; }
+  .table.compliance td.actions { justify-self: start; }
+}
+@media (max-width: 640px) {
+  .compact-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .compact-stats .stat { padding: 12px 10px; gap: 6px; border-radius: 14px; }
+  .compact-stats .stat span { font-size: 11px; line-height: 1.2; }
+  .compact-stats .stat strong { font-size: 22px; }
+  .compact-stats .stat small { display: none; }
+}
+
+/* Paiements et vue patron (§ 8, § 11) */
+.pay-card { display: grid; gap: 16px; }
+.pay-toolbar { align-items: end; gap: 12px; flex-wrap: wrap; }
+.pay-toolbar .segmented { flex-wrap: wrap; }
+.pay-toolbar label { margin-left: auto; min-width: 220px; }
+.pay-table td { vertical-align: top; }
+.pay-table td.num, .pay-table th.num { text-align: right; white-space: nowrap; }
+.pay-table td.check-cell { width: 36px; }
+.pay-table td.check-cell input { width: 18px; height: 18px; }
+.pay-table td.actions { text-align: right; white-space: nowrap; }
+.reason-list { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 2px; font-size: 12px; color: #7d1f31; }
+.pay-validate { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 14px 0 0; border-top: 1px solid var(--line); }
+.pay-validate strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.pay-blocked { border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; }
+.pay-blocked summary { cursor: pointer; font-weight: 700; font-size: 13px; color: #7d1f31; }
+.pay-blocked[open] summary { margin-bottom: 8px; }
+.bad-text { color: var(--red) !important; }
+.inline-link { font-weight: 750; color: inherit; margin-left: 4px; }
+.boss { display: grid; gap: 18px; }
+.boss h3 { margin: 0 0 12px; font-size: 15px; }
+.boss-stats .stat strong { font-size: 24px; }
+.treasury { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.treasury .flow { border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
+.treasury .flow-head { font-size: 12px; font-weight: 750; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.treasury dl { margin: 8px 0 0; display: grid; gap: 6px; }
+.treasury dl div { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+.treasury dl dt { color: var(--muted); }
+.treasury dl dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.treasury dl .net { padding-top: 6px; border-top: 1px solid var(--line); font-size: 14px; }
+.treasury dd.in { color: var(--green); }
+.treasury dd.out { color: var(--red); }
+@media (max-width: 760px) {
+  .treasury { grid-template-columns: 1fr; }
+  .pay-toolbar label { margin-left: 0; width: 100%; }
+  .pay-table thead { display: none; }
+  .pay-table tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .pay-table td { border: 0; padding: 0; }
+  .pay-table td:first-child { grid-column: 1 / -1; }
+  .pay-table td.num { text-align: left; }
+  .pay-table.week td.check-cell { grid-column: auto; grid-row: span 3; }
+  .pay-table td.actions { text-align: left; }
+  .pay-validate { flex-wrap: wrap; justify-content: space-between; }
+  .pay-validate button { width: 100%; }
+}
+@media (max-width: 760px) {
+  .pay-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pay-stats .stat strong, .boss-stats .stat strong { font-size: 19px; white-space: nowrap; letter-spacing: -0.02em; }
+  .pay-toolbar .pay-tabs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .pay-toolbar .pay-tabs button { flex: none; }
+  .pay-table.week tr { grid-template-columns: 28px minmax(0, 1fr); }
+  .pay-table.week td { grid-column: 2; }
+  .pay-table.week td.check-cell { grid-column: 1; grid-row: 1 / span 4; padding-top: 2px; }
+  .pay-table.week td.num { text-align: left; }
+}
+.pay-card > *, .pay-card .stat, .boss .card > * { min-width: 0; }
+@media (max-width: 760px) {
+  .pay-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .pay-table.sites td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px; }
+  .pay-table.sites td:last-child { grid-column: 1 / -1; }
+}

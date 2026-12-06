@@ -14,6 +14,8 @@
     coins: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>',
     site: '<path d="M3 21h18M5 21V9l7-5 7 5v12"/><path d="M10 21v-6h4v6"/>',
     pdf: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 15h5"/>',
+    chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    wallet: '<path d="M4 7h15a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2h11v3"/><path d="M16 13.5h.01"/>',
     invoice: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
     team: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c.7-3.6 3-5.5 6-5.5s5.3 1.9 6 5.5"/><path d="M16 4.6a3 3 0 0 1 0 6M18 14.8c1.6.8 2.6 2.5 3 5.2"/>',
     book: '<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H20v15H5.5A1.5 1.5 0 0 0 4 19.5z"/><path d="M4 19.5A1.5 1.5 0 0 0 5.5 21H20v-3"/>',
@@ -54,11 +56,18 @@
     },
     {
       title: "Argent",
-      items: [{ label: "Facturation", icon: "invoice", page: "/", hash: ["#facturation"], roles: NOT_SALES }],
+      items: [
+        { label: "Vue patron", icon: "chart", page: "/devis.html", hash: ["#patron"], grants: ["boss.view"] },
+        { label: "Paiements", icon: "wallet", page: "/devis.html", hash: ["#paiements"], grants: ["payments.read"], badge: { url: "/api/payments", key: "week", grant: "payments.validate", title: "paiement(s) à valider cette semaine" } },
+        { label: "Facturation", icon: "invoice", page: "/", hash: ["#facturation"], roles: NOT_SALES },
+      ],
     },
     {
       title: "Sous-traitants",
-      items: [{ label: "Sous-traitants", icon: "team", page: "/devis.html", hash: ["#sous-traitants", "#st/", "#grille/"], grants: ["st.read"] }],
+      items: [
+        { label: "Sous-traitants", icon: "team", page: "/devis.html", hash: ["#sous-traitants", "#st/", "#grille/"], grants: ["st.read"] },
+        { label: "Conformité ST", icon: "shield", page: "/devis.html", hash: ["#conformite"], grants: ["st.read"], badge: { url: "/api/compliance/st", key: "alerts", grant: "st.read", title: "sous-traitant(s) avec des documents à mettre à jour" } },
+      ],
     },
     {
       title: "Bibliothèque",
@@ -77,7 +86,7 @@
     {
       title: "Réglages",
       items: [
-        { label: "Exceptions de marge", icon: "alert", page: "/devis.html", hash: ["#exceptions"], grants: ["quotes.exceptions_report"], badge: { url: "/api/reports/margin-approvals", key: "approvals", grant: "quotes.margin_approve", title: "devis à valider" } },
+        { label: "Exceptions de marge", icon: "alert", page: "/devis.html", hash: ["#exceptions"], grants: ["quotes.exceptions_report"], badge: { url: "/api/reports/margin-approvals", key: "approvals", grant: "quotes.margin_approve", title: "à valider : marges et attributions de lots" } },
         { label: "Objectifs et relances", icon: "sliders", page: "/devis.html", hash: ["#objectifs"], grants: ["goals.manage", "crm.settings"] },
         { label: "Marge et alertes", icon: "sliders", page: "/", hash: ["#reglages"], roles: ["admin"] },
         { label: "Tri des devis PDF", icon: "tag", page: "/", hash: ["#mots-cles"], roles: ["admin", "direction_commerciale", "conducteur_travaux"] },
@@ -89,8 +98,8 @@
   const HOME_BY_ROLE = {
     commercial: "/devis.html#pipeline",
     direction_commerciale: "/devis.html#pipeline",
-    secretariat: "/#facturation",
-    comptabilite: "/#facturation",
+    secretariat: "/devis.html#paiements",
+    comptabilite: "/devis.html#paiements",
     conducteur_travaux: "/#chantiers",
     admin: "/#accueil",
   };

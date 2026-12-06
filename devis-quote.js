@@ -33,7 +33,7 @@
 
     // ---------- État et sauvegarde ----------
     let lines = quote.lines.map(withKey);
-    let meta = { title: quote.title || "", commercialId: quote.commercialId || "", validDays: quote.validDays, workStartOn: quote.workStartOn || "", schedule: (quote.schedule || []).map((s) => ({ ...s })), scheduleMode: quote.scheduleMode, notes: quote.notes || "" };
+    let meta = { title: quote.title || "", commercialId: quote.commercialId || "", validDays: quote.validDays, workStartOn: quote.workStartOn || "", executionDelay: quote.executionDelay || "", schedule: (quote.schedule || []).map((s) => ({ ...s })), scheduleMode: quote.scheduleMode, notes: quote.notes || "" };
     const selected = new Set();
     const openDetails = new Set();
     let dirty = false;
@@ -175,6 +175,9 @@
       if (approval?.status === "approved" && quote.status === "signed") info.push(`Marge sous le minimum validée par ${approval.decidedByName || "le patron"}${approval.reason ? ` · motif : ${approval.reason}` : ""}.`);
       const warnings = [];
       if (quote.forced) warnings.push("Signature forcée par l'administrateur malgré une alerte bloquante.");
+      if (["draft", "sent"].includes(quote.status) && ctx.company.hasInsurance === false) warnings.push("Assurance décennale non renseignée (Administration › Entreprise) : cette mention obligatoire manque sur le PDF.");
+      if (["draft", "sent"].includes(quote.status) && !quote.workStartOn && !quote.executionDelay) warnings.push("À renseigner avant l'envoi : délai d'exécution ou date de début des travaux (mention obligatoire du devis).");
+      if (quote.status === "signed" && quote.signature?.reducedVat?.certified) info.push(`TVA à taux réduit (${quote.signature.reducedVat.rates.map((rate) => `${fr(rate)} %`).join(", ")}) : attestation du client signée avec le devis.`);
       const siblings = quote.siblings.filter((s) => s.amendmentNo === quote.amendmentNo);
       fill(head, 
         el("div", { class: "card-head row" }, [
@@ -254,6 +257,7 @@
       const title = bind(input({ value: meta.title, disabled, placeholder: quote.amendmentNo ? "Objet de l'avenant" : "Rénovation salle de bain" }), "title");
       const validDays = bind(input({ type: "number", min: 1, max: 365, value: meta.validDays, disabled }), "validDays");
       const workStart = bind(input({ type: "date", value: meta.workStartOn, disabled }), "workStartOn");
+      const executionDelay = bind(input({ value: meta.executionDelay, disabled, maxlength: 120, placeholder: "3 semaines à compter du démarrage" }), "executionDelay");
       const notes = bind(el("textarea", { rows: 2, value: meta.notes, disabled, placeholder: "Conditions particulières imprimées sur le devis" }), "notes");
 
       const scheduleRows = el("div", { class: "schedule-edit" });
@@ -301,6 +305,7 @@
           el("label", {}, [el("span", { text: "Commercial" }), commercial]),
           el("label", {}, [el("span", { text: "Validité (jours)" }), validDays]),
           el("label", {}, [el("span", { text: "Début des travaux prévu" }), workStart]),
+          el("label", {}, [el("span", { text: "Délai d'exécution" }), executionDelay]),
           scheduleMode ? el("label", {}, [el("span", { text: "Paiement de l'avenant" }), scheduleMode]) : null,
           el("div", { class: "field span-2" }, [el("span", { text: "Échéancier de paiement" }), scheduleRows, scheduleTotal]),
           el("label", { class: "span-2" }, [el("span", { text: "Conditions particulières" }), notes]),
@@ -663,7 +668,9 @@
       // Décision à prendre : la carte du plancher de marge passe en tête du récapitulatif.
       const floor = floorCard(result);
       if (floor) blocks.unshift(floor);
-      const alerts = result.alerts || [];
+      // Lot confié à un ST au prix convenu (validé) : l'absence de grille signée n'est plus un sujet.
+      const settled = new Set((quote.stAssignments || []).filter((item) => item.status === "validated").flatMap((item) => item.lots));
+      const alerts = (result.alerts || []).filter((alert) => !(alert.code === "no_st_price" && settled.has((quote.lines || [])[alert.lineIndex]?.lotName || "Divers")));
       if (costs) {
         blocks.push(el("section", { class: "card" }, [
           el("h3", { text: alerts.length ? `Alertes (${alerts.length})` : "Contrôles" }),
@@ -710,21 +717,31 @@
 
     // ---------- Budget sous-traitant par lot (cahier des charges § 6) ----------
     function budgetCard(result) {
-      const lots = result.lots.filter((lot) => lot.budget);
+      // Après attribution d'un lot seul, le prix convenu avec le ST remplace le coût de référence.
+      const agreed = new Map((quote.stAssignments || [])
+        .filter((item) => ["pending", "validated"].includes(item.status) && item.lots.length === 1)
+        .map((item) => [item.lots[0], item]));
+      const lots = result.lots.filter((lot) => lot.budget).map((lot) => {
+        const deal = agreed.get(lot.name);
+        if (!deal) return lot;
+        const max = deal.budget !== null && deal.budget !== undefined ? Number(deal.budget) : lot.budget.max;
+        const remaining = Math.round((max - Number(deal.price)) * 100) / 100;
+        return { ...lot, agreed: deal, budget: { ...lot.budget, max, stCost: Number(deal.price), remaining, status: remaining > -1 ? "ok" : "over" } };
+      });
       const signed = (value) => (Math.abs(value) < 1 ? "≈ 0 €" : `${value > 0 ? "+" : ""}${money(value)}`);
       const toggle = el("div", { class: "segmented", role: "group", "aria-label": "Mode de calcul" }, [
         ["lot", "Par lot"],
         ["group", "Tout à une entreprise"],
       ].map(([mode, label]) => el("button", { type: "button", "aria-pressed": String(budgetMode === mode), text: label, onclick: () => { budgetMode = mode; updateComputed(); } })));
       const picked = (lot) => !budgetPick || budgetPick.includes(lot.name);
-      const row = (name, b, { check = null, total = false, off = false } = {}) => el("li", { class: `budget-row${total ? " total" : ""}${off ? " off" : ""}` }, [
+      const row = (name, b, { check = null, total = false, off = false, deal = null } = {}) => el("li", { class: `budget-row${total ? " total" : ""}${off ? " off" : ""}` }, [
         el("div", { class: "budget-top" }, [
           el("span", { class: "budget-name" }, [check, name]),
           el("span", { class: `budget-rest ${b.status}`, text: signed(b.remaining) }),
         ]),
         el("div", { class: "budget-figs" }, [
           el("span", {}, ["Budget max ", el("strong", { text: money(b.max) })]),
-          el("span", {}, ["Prix ST ", el("strong", { text: money(b.stCost) })]),
+          el("span", {}, [deal ? "Prix convenu " : "Prix ST ", el("strong", { text: money(b.stCost) })]),
         ]),
         !total && b.ownCost ? el("small", { class: "muted", text: `Vente ${money(b.sale)} · matériaux fournis ${money(b.ownCost)}` }) : !total ? el("small", { class: "muted", text: `Vente ${money(b.sale)}` }) : null,
       ]);
@@ -735,7 +752,7 @@
           budgetPick = [...current];
           updateComputed();
         } }) : null;
-        return row(lot.name, lot.budget, { check, off: budgetMode === "group" && !picked(lot) });
+        return row(lot.name, lot.budget, { check, off: budgetMode === "group" && !picked(lot), deal: lot.agreed });
       });
       if (budgetMode === "group") {
         const group = P.groupBudget(lots, budgetPick);
@@ -745,7 +762,7 @@
         el("h3", { text: "Budget sous-traitant" }),
         toggle,
         el("ul", { class: "budget-list" }, items),
-        el("p", { class: "muted small", text: `Budget max = vente HT − marge visée ${fr(result.targetMargin)} % − matériaux fournis − commission. Prix ST : grille du sous-traitant choisi, sinon coût de référence. Visible par le patron uniquement.` }),
+        el("p", { class: "muted small", text: `Budget max = vente HT − marge visée ${fr(result.targetMargin)} % − matériaux fournis − commission. Prix ST : prix convenu à l'attribution, sinon grille du sous-traitant choisi, sinon coût de référence. Visible par le patron uniquement.` }),
       ]);
     }
 
@@ -816,10 +833,12 @@
     // ---------- Après signature : bons de commande et historique ----------
     function renderAfter() {
       const parts = [];
+      const assignCard = assignmentsCard();
+      if (assignCard) parts.push(assignCard);
       if (quote.purchaseOrders?.length) {
         parts.push(el("section", { class: "card" }, [
           el("div", { class: "card-head" }, [el("h2", { text: "Bons de commande sous-traitants" }), el("p", { class: "muted small", text: "Au coût ST figé à la signature, sans le prix client. Un ST sans décennale, Kbis ou URSSAF à jour reste bloqué." })]),
-          el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
+          el("div", { class: "table-wrap" }, el("table", { class: "table orders" }, [
             el("thead", {}, el("tr", {}, ["N°", "Sous-traitant", "Statut", "Total HT", ""].map((label, index) => el("th", { class: index === 3 ? "num" : "", text: label })))),
             el("tbody", {}, quote.purchaseOrders.map((order) => el("tr", {}, [
               el("td", { class: "nowrap", text: order.number }),
@@ -852,6 +871,298 @@
       fill(after, ...parts);
     }
 
+    // ---------- Attribution des lots aux sous-traitants (cahier des charges § 6) ----------
+    // L'assistante prépare (lots, ST, nature, prix convenu) ; le patron valide et le bon de commande est créé.
+    function assignmentsCard() {
+      if (quote.status !== "signed" || !quote.stAssignments) return null;
+      const canPrepare = can("st.assign");
+      const canValidate = can("st.assign_validate");
+      const seesBudgetHere = can("quotes.st_budget");
+      const assignments = quote.stAssignments;
+      const active = assignments.filter((item) => ["pending", "validated"].includes(item.status));
+      const lotNames = (quote.computed?.lots || quote.totals?.lots || []).map((lot) => lot.name);
+      const owner = new Map(active.flatMap((item) => item.lots.map((name) => [name, item])));
+      const free = lotNames.filter((name) => !owner.has(name));
+      const head = el("div", { class: "card-head" }, [
+        el("h2", { text: "Attribution des lots aux sous-traitants" }),
+        el("p", { class: "muted small", text: canValidate
+          ? "Prix convenu avec le ST. La validation crée le bon de commande (30 % démarrage · 30 % à 50 % · 30 % achèvement · 10 % après PV)."
+          : "Préparez l'attribution au prix convenu avec le ST : le patron la valide, puis le bon de commande est créé." }),
+      ]);
+      const rows = assignments.filter((item) => item.status !== "cancelled").map((item) => el("tr", { class: item.status === "refused" ? "dim" : "" }, [
+        el("td", {}, [el("strong", { text: item.lots.join(", ") }), el("span", { class: "sub", text: item.scopeLabel })]),
+        el("td", {}, [item.subcontractorName, item.purchaseOrderNumber ? el("span", { class: "sub", text: item.purchaseOrderNumber }) : null, item.contractNumber ? el("span", { class: `sub contract-state ${item.completionStatus === "reserves" ? "reserves" : item.contractStatus}`, text: `${item.contractNumber} · ${item.contractStatusLabel}` }) : null]),
+        el("td", { class: "num" }, [money(item.price), seesBudgetHere && item.budget !== null ? el("span", { class: `sub ${item.over ? "error-text" : "ok-text"}`, text: `budget ${money(item.budget)} · ${item.overrun > 0 ? `dépassement ${money(item.overrun)}` : `reste ${money(-item.overrun)}`}` }) : item.over ? el("span", { class: "sub error-text", text: "au-dessus du budget" }) : null]),
+        el("td", {}, [statusBadge(item.status === "validated" ? "signed" : item.status === "pending" ? "sent" : "refused", item.statusLabel), item.reason ? el("span", { class: "sub", text: `motif : ${item.reason}` }) : null, item.status === "refused" && item.decisionNote ? el("span", { class: "sub", text: `refus : ${item.decisionNote}` }) : null]),
+        el("td", { class: "actions" }, [
+          item.status === "pending" && canValidate ? el("button", { class: "primary mini", type: "button", text: "Valider", onclick: (event) => decideAssignment(event.currentTarget, item, true) }) : null,
+          item.status === "pending" && canValidate ? el("button", { class: "secondary mini", type: "button", text: "Refuser", onclick: (event) => decideAssignment(event.currentTarget, item, false) }) : null,
+          item.status === "pending" && !canValidate ? el("span", { class: "muted small", text: "En attente du patron" }) : null,
+          item.status === "validated" && item.contractId ? el("button", { class: item.contractStatus === "draft" ? "primary mini" : "secondary mini", type: "button", text: "Contrat", onclick: (event) => contractSheet(event.currentTarget, item.contractId) }) : null,
+          item.status === "validated" && item.purchaseOrderId && item.purchaseOrderStatus !== "blocked" ? el("a", { class: "secondary mini", href: `/api/orders/${item.purchaseOrderId}/pdf`, target: "_blank", rel: "noopener", text: "Bon de commande" }) : null,
+          item.status === "validated" && canValidate && !["sent", "signed"].includes(item.purchaseOrderStatus) ? el("button", { class: "secondary mini", type: "button", text: "Annuler", onclick: (event) => cancelAssignment(event.currentTarget, item) }) : null,
+        ]),
+      ]));
+      const table = rows.length
+        ? el("div", { class: "table-wrap" }, el("table", { class: "table assignments" }, [
+            el("thead", {}, el("tr", {}, ["Lots", "Sous-traitant", "Prix convenu HT", "Statut", ""].map((label, index) => el("th", { class: index === 2 ? "num" : "", text: label })))),
+            el("tbody", {}, rows),
+          ]))
+        : null;
+      const form = canPrepare && free.length ? assignmentForm(free, { canValidate, seesBudgetHere }) : null;
+      const waiting = active.filter((item) => item.status === "pending").length;
+      const done = !free.length && lotNames.length
+        ? el("p", { class: waiting ? "waiting" : "fine", text: waiting ? `Tous les lots sont confiés · ${waiting} attribution${waiting > 1 ? "s" : ""} en attente de validation du patron.` : "Tous les lots sont attribués : bons de commande créés." })
+        : null;
+      return el("section", { class: "card assign-card" }, [head, table, form, done]);
+    }
+
+    function assignmentForm(free, { canValidate, seesBudgetHere }) {
+      const checks = free.map((name) => {
+        const box = el("input", { type: "checkbox", value: name });
+        return { name, box, node: el("label", { class: "chip-check" }, [box, el("span", { text: name })]) };
+      });
+      const specialists = (name) => subcontractors.filter((st) => (st.lots || []).some((lot) => String(lot).toLowerCase() === name.toLowerCase()));
+      const stSelect = el("select", { "aria-label": "Sous-traitant" });
+      const fillSt = () => {
+        const chosen = checks.filter((item) => item.box.checked).map((item) => item.name);
+        const matching = new Set(chosen.flatMap((name) => specialists(name).map((st) => st.id)));
+        const list = subcontractors.filter((st) => st.active !== false).sort((a, b) => Number(matching.has(b.id)) - Number(matching.has(a.id)) || a.name.localeCompare(b.name, "fr"));
+        const current = stSelect.value;
+        const option = (st) => el("option", { value: st.id, text: st.name });
+        const experts = list.filter((st) => matching.has(st.id));
+        const others = list.filter((st) => !matching.has(st.id));
+        fill(stSelect, el("option", { value: "", text: "— Sous-traitant —" }),
+          ...(experts.length ? [el("optgroup", { label: "Spécialistes de ce lot" }, experts.map(option)), el("optgroup", { label: "Autres sous-traitants" }, others.map(option))] : others.map(option)));
+        stSelect.value = list.some((st) => st.id === current) ? current : "";
+      };
+      const scope = el("select", { "aria-label": "Nature de la prestation" }, [el("option", { value: "labor", text: "Pose seule (fourniture par nous)" }), el("option", { value: "both", text: "Fourniture et pose par le ST" })]);
+      const price = input({ inputmode: "decimal", placeholder: "Ex. 2 600", "aria-label": "Prix convenu HT" });
+      const reason = input({ placeholder: "Obligatoire si le prix dépasse le budget", "aria-label": "Motif" });
+      const status = el("p", { class: "assign-status muted small", role: "status" });
+      const submit = el("button", { class: "primary", type: "button", text: canValidate ? "Attribuer et créer le bon de commande" : "Préparer pour validation" });
+      const values = () => ({ lots: checks.filter((item) => item.box.checked).map((item) => item.name), subcontractorId: stSelect.value, scope: scope.value, price: price.value, reason: reason.value });
+      let seq = 0;
+      const preview = window.ND.debounce(async () => {
+        const body = values();
+        const mine = ++seq;
+        if (!body.lots.length) return fill(status, "Cochez le ou les lots à confier.");
+        const { preview: result } = await api(`/api/quotes/${id}/assignments/preview`, { method: "POST", body });
+        if (mine !== seq) return;
+        status.className = `assign-status small ${result.over ? "error-text" : "muted"}`;
+        if (seesBudgetHere && result.budget !== null) {
+          const hasPrice = Number(String(body.price).replace(",", ".")) > 0;
+          fill(status, `Budget ST max ${money(result.budget)}${hasPrice ? ` · ${result.remaining >= 0 ? "reste" : "dépassement"} ${money(Math.abs(result.remaining))}` : ""}${result.over ? " : motif obligatoire" : ""}`);
+        } else fill(status, result.over ? "Au-dessus du budget prévu : indiquez le motif, le patron décidera." : Number(String(body.price).replace(",", ".")) > 0 ? "Dans le budget prévu." : "Indiquez le prix convenu HT.");
+      }, 250);
+      checks.forEach((item) => item.box.addEventListener("change", () => { fillSt(); preview(); }));
+      [scope, price].forEach((node) => node.addEventListener("input", preview));
+      scope.addEventListener("change", preview);
+      fillSt();
+      fill(status, "Cochez le ou les lots à confier.");
+      submit.addEventListener("click", async () => {
+        await busy(submit, async () => {
+          ({ quote } = await api(`/api/quotes/${id}/assignments`, { method: "POST", body: values() }));
+          toast(canValidate ? "Lots attribués : bon de commande créé." : "Attribution envoyée au patron pour validation.");
+          window.dispatchEvent(new Event("nova:approvals"));
+          renderAfter();
+        }).catch(fail);
+      });
+      return el("div", { class: "assign-form" }, [
+        el("h3", { text: "Confier des lots" }),
+        el("div", { class: "chip-checks" }, checks.map((item) => item.node)),
+        el("div", { class: "fields-4" }, [field("Sous-traitant", stSelect), field("Nature", scope), field("Prix convenu HT", price), field("Motif", reason)]),
+        el("div", { class: "assign-foot" }, [status, submit]),
+      ]);
+    }
+
+    // ---------- Contrat de sous-traitance (cahier des charges § 7) ----------
+    // Fiche A à E remplie par Nova+ ; envoi au ST, dépôt du contrat signé, puis de l'acceptation du client (annexe 1).
+    async function contractSheet(button, contractId) {
+      const { contract } = await busy(button, () => api(`/api/contracts/${contractId}`)).catch((error) => (fail(error), {}));
+      if (!contract) return;
+      const f = contract.fiche;
+      const draft = contract.status === "draft";
+      const start = input({ type: "date", value: contract.startsOn || "", disabled: !draft });
+      const end = input({ type: "date", value: contract.endsOn || "", disabled: !draft });
+      const saveDates = async () => {
+        await api(`/api/contracts/${contractId}`, { method: "PUT", body: { startsOn: start.value || null, endsOn: end.value || null } }).catch(fail);
+      };
+      start.addEventListener("change", saveDates);
+      end.addEventListener("change", saveDates);
+      const fileInput = el("input", { type: "file", accept: "application/pdf,image/*" });
+      const blocking = contract.compliance.issues.filter((issue) => issue.level !== "expiring");
+      const row = (label, value) => el("div", {}, [el("dt", { text: label }), el("dd", { text: value || "—" })]);
+      const steps = [
+        { done: !draft, label: "Fiche complète et envoyée au sous-traitant", detail: contract.sentAt ? `le ${dateFr(contract.sentAt)}` : "" },
+        { done: contract.status === "signed", label: "Contrat signé par le sous-traitant puis par le patron", detail: contract.signedAt ? `déposé le ${dateFr(contract.signedAt)}` : "" },
+        { done: Boolean(contract.clientAcceptedAt), label: "Annexe 1 signée par le client (acceptation du sous-traitant)", detail: contract.clientAcceptedAt ? `déposée le ${dateFr(contract.clientAcceptedAt)}` : "" },
+        { done: contract.completionStatus !== "none", label: "PV de fin de chantier signé (annexe 2)", detail: contract.completion ? `visite du ${dateFr(contract.completion.visitOn)}${contract.completion.reserves.length ? ` · ${contract.completion.reserves.length} réserve${contract.completion.reserves.length > 1 ? "s" : ""}` : " · sans réserve"}` : "" },
+        { done: contract.completionStatus === "clear", label: "Solde de 10 % débloqué", detail: contract.completion?.liftedOn ? `réserves levées le ${dateFr(contract.completion.liftedOn)}` : contract.balanceUnlockedAt ? `le ${dateFr(contract.balanceUnlockedAt)}` : "" },
+      ];
+      const reserves = contract.completion?.reserves || [];
+      const actions = [];
+      if (draft) actions.push({ label: "Marquer envoyé au ST", primary: true, onClick: async () => {
+        await saveDates();
+        await api(`/api/contracts/${contractId}/sent`, { method: "POST", body: {} });
+        toast("Contrat envoyé : fiche figée.");
+        await views.quote(id);
+      } });
+      if (contract.status === "sent") actions.push({ label: "Déposer le contrat signé", primary: true, onClick: async () => {
+        if (!fileInput.files[0]) return toast("Joignez le contrat signé.", "error"), false;
+        await api(`/api/contracts/${contractId}/signed`, { method: "POST", body: { file: await filePayload(fileInput.files[0]) } });
+        toast("Contrat signé enregistré.");
+        await views.quote(id);
+      } });
+      if (contract.status === "signed" && !contract.clientAcceptedAt) actions.push({ label: "Déposer l'annexe 1 signée", primary: true, onClick: async () => {
+        if (!fileInput.files[0]) return toast("Joignez l'annexe 1 signée par le client.", "error"), false;
+        await api(`/api/contracts/${contractId}/client-acceptance`, { method: "POST", body: { file: await filePayload(fileInput.files[0]) } });
+        toast("Acceptation du client enregistrée.");
+        await views.quote(id);
+      } });
+      if (contract.status === "signed" && contract.completionStatus === "none") actions.push({ label: "Enregistrer le PV de fin de chantier", primary: Boolean(contract.clientAcceptedAt), onClick: ({ close }) => { close(); completionSheet(contract); } });
+      if (contract.completionStatus === "reserves") actions.push({ label: "Constater la levée des réserves", primary: true, onClick: ({ close }) => { close(); liftSheet(contract); } });
+      sheet({
+        title: `Contrat ${contract.number}`,
+        intro: `${f.B.name} · ${f.D.lots} · ${f.D.scopeLabel} · ${money(f.D.price)} HT`,
+        large: true,
+        cancelLabel: "Fermer",
+        body: [
+          el("div", { class: "contract-top" }, [
+            statusBadge(contract.status === "signed" ? "signed" : contract.status === "sent" ? "sent" : "draft", contract.statusLabel),
+            el("a", { class: "secondary mini", href: `/api/contracts/${contractId}/pdf`, target: "_blank", rel: "noopener", text: draft ? "Aperçu du contrat (PDF)" : "Contrat (PDF)" }),
+            contract.signedUrl ? el("a", { class: "secondary mini", href: contract.signedUrl, target: "_blank", rel: "noopener", text: "Contrat signé" }) : null,
+            contract.clientAcceptanceUrl ? el("a", { class: "secondary mini", href: contract.clientAcceptanceUrl, target: "_blank", rel: "noopener", text: "Annexe 1 signée" }) : null,
+            ["sent", "signed"].includes(contract.status) ? el("a", { class: "secondary mini", href: `/api/contracts/${contractId}/completion-pdf`, target: "_blank", rel: "noopener", text: contract.completion ? "PV rempli (PDF)" : "PV à imprimer (PDF)" }) : null,
+            contract.completion?.signedUrl ? el("a", { class: "secondary mini", href: contract.completion.signedUrl, target: "_blank", rel: "noopener", text: "PV signé" }) : null,
+            contract.completion?.liftedUrl ? el("a", { class: "secondary mini", href: contract.completion.liftedUrl, target: "_blank", rel: "noopener", text: "Levée des réserves" }) : null,
+          ]),
+          contract.completionStatus === "clear" ? el("div", { class: "alerts" }, [el("p", { class: "fine" }, [el("strong", { text: "Solde de 10 % débloqué : " }), `${money(f.E[f.E.length - 1]?.amount || 0)} HT facturable par le sous-traitant.`])]) : null,
+          reserves.length ? el("div", { class: "reserve-list" }, [
+            el("h4", { text: contract.completionStatus === "reserves" ? "Réserves à lever" : "Réserves levées" }),
+            el("ul", {}, reserves.map((item) => el("li", {}, [el("strong", { text: item.item || "Ouvrage" }), ` · ${item.reserve}`, el("small", { text: ` · avant le ${dateFr(item.dueOn)}` })]))),
+          ]) : null,
+          blocking.length ? el("div", { class: "alerts" }, [el("p", { class: "blocking" }, [el("strong", { text: "Envoi bloqué : " }), blocking.map((issue) => issue.message).join(" · "), el("br"), el("small", { text: "À mettre à jour dans les documents de la fiche du sous-traitant." })])]) : null,
+          contract.missing.length ? el("div", { class: "alerts" }, [el("p", { class: "warning" }, [el("strong", { text: "À compléter avant l'envoi : " }), contract.missing.join(" · "), el("br"), el("small", { text: "Entreprise : Administration › Entreprise. Sous-traitant : sa fiche (bouton Compléter depuis le SIRET) et ses documents." })])]) : null,
+          el("ol", { class: "contract-steps" }, steps.map((step) => el("li", { class: step.done ? "done" : "" }, [el("span", { class: "dot", "aria-hidden": "true", text: step.done ? "✓" : "" }), el("span", {}, [step.label, step.detail ? el("small", { text: ` · ${step.detail}` }) : null])]))),
+          el("div", { class: "fields-2 contract-dates" }, [field("Début des travaux", start), field("Fin des travaux", end)]),
+          el("dl", { class: "facts contract-facts" }, [
+            row("A · Entreprise", [f.A.name, f.A.representative].filter(Boolean).join(" · ")),
+            row("B · Sous-traitant", [f.B.name, f.B.legalForm, f.B.siret && `SIRET ${f.B.siret}`].filter(Boolean).join(" · ")),
+            row("Décennale", f.B.decennale),
+            row("C · Chantier", [f.C.siteAddress, f.C.quote].filter(Boolean).join(" · ")),
+            row("E · Échéancier", f.E.map((step) => `${step.percent} % ${money(step.amount)}`).join(" · ")),
+          ]),
+          ["sent", "signed"].includes(contract.status) && !(contract.status === "signed" && contract.clientAcceptedAt)
+            ? field(contract.status === "sent" ? "Contrat signé (PDF ou photo)" : "Annexe 1 signée par le client (PDF ou photo)", fileInput, contract.status === "sent" ? "Signature papier ou prestataire de signature électronique." : "Loi de 1975 : le client accepte le sous-traitant et ses conditions de paiement.")
+            : null,
+        ],
+        actions,
+      });
+    }
+
+    // PV de fin de chantier (annexe 2) : rempli sur place, signé des deux côtés, puis déposé ici.
+    function completionSheet(contract) {
+      const visit = input({ type: "date", value: new Date().toISOString().slice(0, 10), max: new Date().toISOString().slice(0, 10) });
+      const file = el("input", { type: "file", accept: "application/pdf,image/*" });
+      const clear = el("input", { type: "radio", name: "pv-result", checked: true });
+      const withReserves = el("input", { type: "radio", name: "pv-result" });
+      const rows = el("div", { class: "reserve-rows" });
+      const addRow = () => {
+        const item = input({ placeholder: "Lot / ouvrage" });
+        const reserve = input({ placeholder: "Réserve constatée" });
+        const due = input({ type: "date", "aria-label": "À lever avant le" });
+        const line = el("div", { class: "reserve-row" }, [item, reserve, due]);
+        line.read = () => ({ item: item.value, reserve: reserve.value, dueOn: due.value || null });
+        rows.append(line);
+        item.focus();
+      };
+      const reservesBlock = el("div", { class: "reserves-block", hidden: true }, [
+        rows,
+        el("button", { class: "link", type: "button", text: "+ Ajouter une réserve", onclick: addRow }),
+        el("small", { class: "hint", text: "Sans date, la réserve est à lever sous 15 jours (article 9.2)." }),
+      ]);
+      const toggle = () => {
+        reservesBlock.hidden = !withReserves.checked;
+        if (withReserves.checked && !rows.children.length) addRow();
+      };
+      clear.addEventListener("change", toggle);
+      withReserves.addEventListener("change", toggle);
+      sheet({
+        title: "PV de fin de chantier",
+        intro: `Contrat ${contract.number} · ${contract.fiche.B.name} · ${contract.fiche.D.lots}`,
+        body: [
+          field("Date de la visite commune", visit),
+          el("fieldset", { class: "choice" }, [
+            el("legend", { text: "Constat" }),
+            el("label", { class: "check" }, [clear, el("span", { text: "Travaux terminés sans réserve : le solde de 10 % est débloqué." })]),
+            el("label", { class: "check" }, [withReserves, el("span", { text: "Travaux terminés avec réserves : le solde attend leur levée." })]),
+          ]),
+          reservesBlock,
+          field("PV signé des deux côtés (PDF ou photo)", file, "Le PV à imprimer est dans la fiche du contrat."),
+        ],
+        actions: [{ label: "Enregistrer le PV", primary: true, onClick: async () => {
+          if (!file.files[0]) return toast("Joignez le PV signé.", "error"), false;
+          const reserves = withReserves.checked ? [...rows.children].map((line) => line.read()).filter((item) => item.reserve.trim()) : [];
+          if (withReserves.checked && !reserves.length) return toast("Décrivez au moins une réserve, ou choisissez « sans réserve ».", "error"), false;
+          await api(`/api/contracts/${contract.id}/completion`, { method: "POST", body: { visitOn: visit.value, reserves, file: await filePayload(file.files[0]) } });
+          toast(reserves.length ? "PV enregistré : solde bloqué jusqu'à la levée des réserves." : "PV enregistré : solde de 10 % débloqué.");
+          await views.quote(id);
+        } }],
+      });
+    }
+
+    function liftSheet(contract) {
+      const today = new Date().toISOString().slice(0, 10);
+      const lifted = input({ type: "date", value: today, max: today });
+      const file = el("input", { type: "file", accept: "application/pdf,image/*" });
+      sheet({
+        title: "Levée des réserves",
+        intro: `Contrat ${contract.number} · ${contract.completion.reserves.length} réserve${contract.completion.reserves.length > 1 ? "s" : ""} constatée${contract.completion.reserves.length > 1 ? "s" : ""} le ${dateFr(contract.completion.visitOn)}`,
+        body: [
+          el("ul", { class: "reserve-list plain" }, contract.completion.reserves.map((item) => el("li", {}, [el("strong", { text: item.item || "Ouvrage" }), ` · ${item.reserve}`]))),
+          field("Levée constatée le", lifted),
+          field("Constat écrit de la levée (PDF ou photo)", file, "Le PV complété ou un écrit signé des deux parties (article 9.2)."),
+        ],
+        actions: [{ label: "Débloquer le solde", primary: true, onClick: async () => {
+          if (!file.files[0]) return toast("Joignez le constat de levée.", "error"), false;
+          await api(`/api/contracts/${contract.id}/reserves-lifted`, { method: "POST", body: { liftedOn: lifted.value, file: await filePayload(file.files[0]) } });
+          toast("Réserves levées : solde de 10 % débloqué.");
+          await views.quote(id);
+        } }],
+      });
+    }
+
+    async function decideAssignment(button, item, approve) {
+      const send = async (note) => {
+        ({ quote } = await api(`/api/assignments/${item.id}/decide`, { method: "POST", body: { approve, note } }));
+        toast(approve ? "Attribution validée : bon de commande créé." : "Attribution refusée.");
+        window.dispatchEvent(new Event("nova:approvals"));
+        renderAfter();
+      };
+      if (approve) return busy(button, () => send("")).catch(fail);
+      const note = el("textarea", { rows: 3, placeholder: "Prix trop haut, autre ST à consulter…" });
+      sheet({
+        title: `Refuser l'attribution à ${item.subcontractorName}`,
+        body: [field("Motif du refus", note, "Visible par la personne qui a préparé l'attribution.")],
+        actions: [{ label: "Refuser", danger: true, onClick: () => send(note.value) }],
+      });
+    }
+
+    function cancelAssignment(button, item) {
+      sheet({
+        title: "Annuler l'attribution",
+        intro: `${item.lots.join(", ")} → ${item.subcontractorName}.${item.purchaseOrderNumber ? ` Le bon de commande ${item.purchaseOrderNumber} sera annulé.` : ""} Les lots redeviennent libres.`,
+        actions: [{ label: "Annuler l'attribution", danger: true, onClick: async () => {
+          ({ quote } = await api(`/api/assignments/${item.id}/cancel`, { method: "POST", body: {} }));
+          toast("Attribution annulée.");
+          window.dispatchEvent(new Event("nova:approvals"));
+          renderAfter();
+        } }],
+        cancelLabel: "Garder",
+      });
+    }
+
     // ---------- Signature ----------
     async function signSheet() {
       try {
@@ -872,14 +1183,22 @@
       const early = el("input", { type: "checkbox" });
       const file = el("input", { type: "file", accept: "application/pdf,image/*" });
       const force = el("input", { type: "checkbox" });
+      const reducedRates = (result.vatLines || []).filter((entry) => entry.rate < 20 && entry.base !== 0).map((entry) => entry.rate);
+      const vatOnsite = el("input", { type: "checkbox" });
+      const vatUpload = el("input", { type: "checkbox" });
+      const vatText = `TVA à ${reducedRates.map((rate) => `${fr(rate)} %`).join(" et ")}`;
       const onsite = el("div", { class: "panel" }, [
         field("Nom du signataire", signer),
         pad.node,
         el("button", { class: "link", type: "button", text: "Effacer la signature", onclick: () => pad.clear() }),
         el("label", { class: "check" }, [accepted, el("span", { text: `Bon pour accord : j'accepte ${quote.amendmentNo ? "l'avenant" : "le devis"} n° ${quote.number} d'un montant de ${money(result.total)} TTC et ses conditions.` })]),
         quote.dossier.offPremises ? el("label", { class: "check" }, [early, el("span", { text: "Je demande expressément que les travaux commencent avant la fin du délai de rétractation de 14 jours." })]) : null,
+        reducedRates.length ? el("label", { class: "check" }, [vatOnsite, el("span", { text: `${vatText} : je certifie que les travaux portent sur un logement achevé depuis plus de deux ans${reducedRates.includes(5.5) ? " et, pour le taux de 5,5 %, sur l'amélioration de sa qualité énergétique" : ""}, conformément à l'attestation imprimée sur le devis.` })]) : null,
       ]);
-      const upload = el("div", { class: "panel", hidden: true }, [field("Devis signé (PDF ou photo)", file, "Signature papier ou via un prestataire de signature électronique.")]);
+      const upload = el("div", { class: "panel", hidden: true }, [
+        field("Devis signé (PDF ou photo)", file, "Signature papier ou via un prestataire de signature électronique."),
+        reducedRates.length ? el("label", { class: "check" }, [vatUpload, el("span", { text: `${vatText} : le devis signé porte l'attestation du client (bloc « Attestation du client » du PDF).` })]) : null,
+      ]);
       const tabs = el("div", { class: "segmented", role: "group", "aria-label": "Mode de signature" });
       const setMethod = (value) => {
         method = value;
@@ -906,9 +1225,12 @@
           if (method === "onsite") {
             if (pad.isEmpty()) return toast("Le client doit signer dans le cadre.", "error"), false;
             if (!accepted.checked) return toast("Le client doit cocher « Bon pour accord ».", "error"), false;
-            Object.assign(body, { signatureImage: pad.toDataUrl(), accepted: true, earlyStartRequested: early.checked });
+            if (reducedRates.length && !vatOnsite.checked) return toast("Le client doit cocher l'attestation de TVA à taux réduit.", "error"), false;
+            Object.assign(body, { signatureImage: pad.toDataUrl(), accepted: true, earlyStartRequested: early.checked, reducedVatCertified: vatOnsite.checked });
           } else {
             if (!file.files[0]) return toast("Joignez le devis signé.", "error"), false;
+            if (reducedRates.length && !vatUpload.checked) return toast("Confirmez que le devis signé porte l'attestation de TVA réduite.", "error"), false;
+            body.reducedVatCertified = vatUpload.checked;
             body.file = await filePayload(file.files[0]);
           }
           const outcome = await api(`/api/quotes/${id}/sign`, { method: "POST", body });

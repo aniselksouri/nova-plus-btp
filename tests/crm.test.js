@@ -55,10 +55,10 @@ async function setup(t, options = {}) {
 }
 
 async function signedQuote(admin, { dossierId, laborCost = 600, margin = 40, commercialId }) {
-  const { quote } = ok(await admin.post(`/api/dossiers/${dossierId}/quotes`, {}));
+  const { quote } = ok(await admin.post(`/api/dossiers/${dossierId}/quotes`, { executionDelay: "3 semaines" }));
   const line = { label: "Travaux", lotName: "Divers", quantity: 1, unit: "u", mode: "both", stScope: "none", laborCostSource: "manual", laborCost, laborMargin: margin, vatRate: 10, exceptionReason: "Forfait", forced: true };
   ok(await admin.put(`/api/quotes/${quote.id}`, { lines: [line], ...(commercialId ? { commercialId } : {}) }));
-  return ok(await admin.post(`/api/quotes/${quote.id}/sign`, { method: "upload", force: true, file: { name: "devis-signe.pdf", type: "application/pdf", dataUrl: FAKE_PDF } })).quote;
+  return ok(await admin.post(`/api/quotes/${quote.id}/sign`, { reducedVatCertified: true, method: "upload", force: true, file: { name: "devis-signe.pdf", type: "application/pdf", dataUrl: FAKE_PDF } })).quote;
 }
 
 test("normalisation : téléphone FR, e-mail, champs de formulaires WordPress", () => {
@@ -217,13 +217,13 @@ test("pipeline : motif de perte obligatoire, relances automatiques, historique, 
   const dossier = ok(await karim.client.get(`/api/dossiers/${lead.dossierId}`)).dossier;
   assert.equal(dossier.clientName, "Mme Rose");
   assert.equal(dossier.commercialId, karim.user.id);
-  const { quote } = ok(await admin.post(`/api/dossiers/${lead.dossierId}/quotes`, {}));
+  const { quote } = ok(await admin.post(`/api/dossiers/${lead.dossierId}/quotes`, { executionDelay: "3 semaines" }));
   ok(await admin.put(`/api/quotes/${quote.id}`, { lines: [{ label: "Travaux", quantity: 1, unit: "u", mode: "both", stScope: "none", laborCostSource: "manual", laborCost: 600, laborMargin: 40, vatRate: 10, exceptionReason: "Forfait", forced: true }] }));
   ok(await admin.post(`/api/quotes/${quote.id}/send`));
   lead = ok(await karim.client.get(`/api/leads/${lead.id}`)).lead;
   assert.equal(lead.stage, "quote_sent");
   assert.equal(lead.quotes.length, 1);
-  ok(await admin.post(`/api/quotes/${quote.id}/sign`, { method: "upload", force: true, file: { name: "s.pdf", type: "application/pdf", dataUrl: FAKE_PDF } }));
+  ok(await admin.post(`/api/quotes/${quote.id}/sign`, { reducedVatCertified: true, method: "upload", force: true, file: { name: "s.pdf", type: "application/pdf", dataUrl: FAKE_PDF } }));
   lead = ok(await karim.client.get(`/api/leads/${lead.id}`)).lead;
   assert.equal(lead.stage, "won");
   assert.ok(lead.wonAt);

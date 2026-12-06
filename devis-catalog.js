@@ -295,11 +295,69 @@
     await load();
   };
 
+  // ---------- Conformité des sous-traitants (§ 10) ----------
+  // Ce qui demande une action : document périmé (contrats et paiements bloqués), manquant sur un ST engagé,
+  // ou qui expire sous 30 jours. Attestation de vigilance à redemander pour un engagement de 5 000 € HT ou plus.
+  const LEVEL_BADGE = { expired: ["bad", "Périmé"], missing: ["bad", "Manquant"], expiring: ["warn", "Expire bientôt"] };
+  const KIND_SHORT = { decennale: "Décennale", kbis: "Kbis", urssaf: "Vigilance URSSAF", rc_pro: "RC pro" };
+
+  function requestMail(alert) {
+    const docs = alert.issues.map((issue) => `- ${issue.message.replace(/ (manquante|expirée le .*|expire le .*)$/, "")}`);
+    const lines = [
+      `Bonjour${alert.contactName ? ` ${alert.contactName}` : ""},`,
+      "",
+      "Pour poursuivre nos chantiers en cours et régler vos situations, merci de nous transmettre les documents à jour suivants :",
+      ...docs,
+      "",
+      alert.urssafToRequest ? "L'attestation de vigilance URSSAF doit dater de moins de six mois (article D. 8222-5 du Code du travail)." : "",
+      "",
+      "Merci d'avance,",
+    ].filter((line, index, all) => line !== "" || all[index - 1] !== "");
+    return `mailto:${encodeURIComponent(alert.email)}?subject=${encodeURIComponent("Documents à mettre à jour")}&body=${encodeURIComponent(lines.join("\n"))}`;
+  }
+
+  views.compliance = async () => {
+    setTitle("Conformité des sous-traitants", "Documents à jour avant contrat et paiement", "conformite");
+    const { alerts } = await api("/api/compliance/st");
+    const blocked = alerts.filter((alert) => alert.blocked).length;
+    const expiring = alerts.filter((alert) => !alert.blocked).length;
+    const vigilance = alerts.filter((alert) => alert.urssafToRequest && alert.vigilanceRequired).length;
+    fill(view, el("section", { class: "card" }, [
+      el("div", { class: "stats compact-stats" }, [
+        stat("Bloqués", String(blocked), "contrat et paiement suspendus", blocked ? "bad" : "ok"),
+        stat("Expirent sous 30 jours", String(expiring), "à redemander maintenant", expiring ? "warn" : "ok"),
+        stat("Vigilance à redemander", String(vigilance), "engagements de 5 000 € HT ou plus", vigilance ? "warn" : "ok"),
+      ]),
+      alerts.length
+        ? el("div", { class: "table-wrap" }, el("table", { class: "table compliance" }, [
+            el("thead", {}, el("tr", {}, ["Sous-traitant", "À mettre à jour", "Engagement en cours", ""].map((label) => el("th", { text: label })))),
+            el("tbody", {}, alerts.map((alert) => el("tr", {}, [
+              el("td", {}, [el("a", { class: "strong-link", href: `#st/${alert.subcontractorId}`, text: alert.name }), el("span", { class: "sub", text: alert.blocked ? "Bloqué : pas de contrat ni de paiement" : "À jour, mais pas pour longtemps" })]),
+              el("td", {}, el("ul", { class: "issue-list" }, alert.issues.map((issue) => el("li", {}, [
+                el("span", { class: `badge ${LEVEL_BADGE[issue.level][0]}`, text: LEVEL_BADGE[issue.level][1] }),
+                el("span", { text: ` ${KIND_SHORT[issue.kind] || issue.kind}` }),
+                issue.expiresOn ? el("small", { text: ` · ${issue.level === "expired" ? "depuis le" : "le"} ${dateFr(issue.expiresOn)}` }) : null,
+              ])))),
+              el("td", {}, alert.activeContracts
+                ? [`${alert.activeContracts} contrat${alert.activeContracts > 1 ? "s" : ""} · ${money(alert.activeAmount)} HT`, alert.vigilanceRequired ? el("span", { class: "sub", text: "Vigilance obligatoire tous les 6 mois" }) : null]
+                : el("span", { class: "muted", text: "Aucun contrat en cours" })),
+              el("td", { class: "actions" }, alert.email
+                ? el("a", { class: "secondary mini", href: requestMail(alert), text: "Redemander" })
+                : el("a", { class: "secondary mini", href: `#st/${alert.subcontractorId}`, title: "Pas d'e-mail sur la fiche", text: "Ouvrir la fiche" })),
+            ]))),
+          ]))
+        : el("div", { class: "empty", text: "Tous les sous-traitants engagés ont leurs documents à jour. Rien n'expire dans les 30 prochains jours." }),
+      el("p", { class: "muted small", text: "« Redemander » prépare un e-mail dans votre messagerie avec la liste des documents. Une fois reçus, déposez-les dans la fiche du sous-traitant : l'alerte disparaît d'elle-même." }),
+    ]));
+  };
+
   function stSheet(st = null) {
     const s = st || {};
     const f = {
       name: input({ value: s.name || "", placeholder: "SARL Carrelage Nord" }),
       siret: input({ value: s.siret || "", inputmode: "numeric" }),
+      legalForm: input({ value: s.legalForm || "", placeholder: "SARL, SAS, EURL…" }),
+      representative: input({ value: s.representative || "", placeholder: "Paul Martin, gérant" }),
       address: input({ value: s.address || "" }),
       lots: input({ value: (s.lots || []).join(", "), placeholder: "Carrelage, Faïence" }),
       contactName: input({ value: s.contactName || "" }),
@@ -308,11 +366,27 @@
       notes: el("textarea", { rows: 2, value: s.notes || "" }),
       active: el("input", { type: "checkbox", checked: st ? st.active : true }),
     };
+    // SIRET saisi → raison sociale, forme, adresse et dirigeant depuis l'annuaire des entreprises (§ 7).
+    const lookupStatus = el("small", { class: "muted" });
+    const lookup = el("button", { class: "secondary", type: "button", text: "Compléter", title: "Remplir depuis l'annuaire des entreprises", onclick: async (event) => {
+      const siret = f.siret.value.replace(/\s/g, "");
+      if (!/^\d{14}$/.test(siret)) return toast("Le SIRET contient 14 chiffres.", "error");
+      await busy(event.currentTarget, async () => {
+        const { company: found } = await api(`/api/st/siret/${siret}`);
+        if (!f.name.value.trim()) f.name.value = found.name;
+        if (found.legalForm) f.legalForm.value = found.legalForm;
+        if (found.address) f.address.value = found.address;
+        if (found.representative && !f.representative.value.trim()) f.representative.value = found.representative;
+        lookupStatus.textContent = found.active ? `Trouvé : ${found.name}` : `${found.name} : établissement fermé`;
+        lookupStatus.className = found.active ? "ok-text" : "error-text";
+      }).catch(fail);
+    } });
     sheet({
       title: st ? st.name : "Nouveau sous-traitant",
       body: [
-        el("div", { class: "fields-2" }, [field("Raison sociale", f.name), field("SIRET", f.siret)]),
-        field("Adresse", f.address),
+        el("div", { class: "fields-2" }, [field("Raison sociale", f.name), el("label", {}, [el("span", { text: "SIRET" }), el("div", { class: "siret-row" }, [f.siret, lookup]), lookupStatus])]),
+        el("div", { class: "fields-2" }, [field("Forme juridique", f.legalForm), field("Représentant (nom, qualité)", f.representative)]),
+        field("Adresse du siège", f.address),
         field("Lots réalisés", f.lots, "Séparés par des virgules."),
         el("div", { class: "fields-2" }, [field("Contact", f.contactName), field("Téléphone", f.phone)]),
         field("E-mail", f.email),
@@ -331,7 +405,7 @@
   const DOC_KINDS = [["decennale", "Attestation décennale"], ["kbis", "Extrait Kbis"], ["urssaf", "Attestation de vigilance URSSAF"], ["rc_pro", "Attestation RC pro"], ["autre", "Autre document"]];
 
   views.subcontractor = async (id) => {
-    const { subcontractor: st } = await api(`/api/st/${id}`);
+    const [{ subcontractor: st }, contractsList] = await Promise.all([api(`/api/st/${id}`), can("st.assign") || can("orders.read") ? api(`/api/st/${id}/contracts`).then((r) => r.contracts).catch(() => []) : Promise.resolve([])]);
     setTitle(st.name, "Sous-traitant", "sous-traitants");
     const writable = can("st.write");
 
@@ -339,7 +413,7 @@
       ? el("ul", { class: "list" }, st.documents.map((doc) => {
           const expired = doc.expiresOn && doc.expiresOn < todayIso();
           return el("li", {}, [
-            el("span", { class: "name" }, [doc.kindLabel, el("small", { text: [doc.label !== doc.kindLabel ? doc.label : null, doc.expiresOn ? `valable jusqu'au ${dateFr(doc.expiresOn)}` : "sans échéance"].filter(Boolean).join(" · ") })]),
+            el("span", { class: "name" }, [doc.kindLabel, el("small", { text: [doc.label !== doc.kindLabel ? doc.label : null, doc.insurer, doc.policyNumber && `police n° ${doc.policyNumber}`, doc.issuedOn && `délivrée le ${dateFr(doc.issuedOn)}`, doc.expiresOn ? `valable jusqu'au ${dateFr(doc.expiresOn)}` : "sans échéance"].filter(Boolean).join(" · ") })]),
             el("span", { class: "actions" }, [
               expired ? statusBadge("expired", "Expiré") : null,
               doc.url ? el("a", { class: "secondary mini", href: doc.url, target: "_blank", rel: "noopener", text: "Voir" }) : null,
@@ -386,7 +460,8 @@
           el("div", { class: "actions" }, [complianceBadge(st.compliance), writable ? el("button", { class: "secondary", type: "button", text: "Modifier", onclick: () => stSheet(st) }) : null]),
         ]),
         el("dl", { class: "facts" }, [
-          fact("SIRET", st.siret || "—"),
+          fact("SIRET", [st.siret, st.legalForm].filter(Boolean).join(" · ") || "—"),
+          fact("Représentant", st.representative || "—"),
           fact("Lots", st.lots.join(", ") || "—"),
           fact("Contact", [st.contactName, st.phone, st.email].filter(Boolean).join(" · ") || "—"),
           fact("Adresse", st.address || "—"),
@@ -407,6 +482,22 @@
         ]),
         grids,
       ]),
+      contractsList.length ? el("section", { class: "card" }, [
+        el("div", { class: "card-head" }, [el("h2", { text: "Contrats de sous-traitance" }), el("p", { class: "muted small", text: "Générés à l'attribution des lots ; rangés aussi sur le devis signé." })]),
+        el("div", { class: "table-wrap" }, el("table", { class: "table orders" }, [
+          el("thead", {}, el("tr", {}, ["N°", "Chantier", "Statut", "Prix HT", ""].map((label, index) => el("th", { class: index === 3 ? "num" : "", text: label })))),
+          el("tbody", {}, contractsList.map((item) => el("tr", {}, [
+            el("td", { class: "nowrap strong", text: item.number }),
+            el("td", {}, [item.clientName || "—", el("span", { class: "sub", text: [item.quoteNumber && `devis ${item.quoteNumber}`, item.startsOn && `${dateFr(item.startsOn)} → ${item.endsOn ? dateFr(item.endsOn) : "?"}`].filter(Boolean).join(" · ") })]),
+            el("td", {}, statusBadge(item.status === "signed" ? "signed" : item.status === "sent" ? "sent" : item.status === "cancelled" ? "refused" : "draft", item.statusLabel)),
+            el("td", { class: "num", text: money(item.price) }),
+            el("td", { class: "actions" }, [
+              el("a", { class: "secondary mini", href: `/api/contracts/${item.id}/pdf`, target: "_blank", rel: "noopener", text: "PDF" }),
+              item.status !== "cancelled" ? el("a", { class: "secondary mini", href: `#devis/${item.quoteId}`, text: "Devis" }) : null,
+            ]),
+          ]))),
+        ])),
+      ]) : null,
       el("section", { class: "card" }, [
         el("div", { class: "card-head" }, [el("h2", { text: "Chantiers et planning" }), el("p", { class: "muted small", text: "Lots de chantier confiés à ce sous-traitant." })]),
         chantiers,
@@ -421,17 +512,27 @@
   function documentSheet(st) {
     const kind = el("select", {}, options(DOC_KINDS, "decennale"));
     const expires = input({ type: "date" });
-    const label = input({ placeholder: "Assureur, n° de police…" });
+    const label = input({ placeholder: "Facultatif" });
+    const insurer = input({ placeholder: "SMABTP, AXA…" });
+    const policy = input({ placeholder: "N° de police" });
+    const issued = input({ type: "date" });
     const file = el("input", { type: "file", accept: "application/pdf,image/*" });
     const hint = el("small");
-    const refreshHint = () => (hint.textContent = { urssaf: "Vide : 6 mois à partir d'aujourd'hui.", kbis: "Vide : 3 mois à partir d'aujourd'hui.", autre: "Facultatif." }[kind.value] || "Obligatoire : date de fin indiquée sur l'attestation.");
+    // Assureur et police pour les assurances, date de délivrance pour URSSAF et Kbis : repris dans les contrats.
+    const insuranceFields = el("div", { class: "fields-2" }, [field("Assureur", insurer), field("N° de police", policy)]);
+    const issuedField = field("Délivrée le", issued);
+    const refreshHint = () => {
+      hint.textContent = { urssaf: "Vide : 6 mois à partir d'aujourd'hui.", kbis: "Vide : 3 mois à partir d'aujourd'hui.", autre: "Facultatif." }[kind.value] || "Obligatoire : date de fin indiquée sur l'attestation.";
+      insuranceFields.hidden = !["decennale", "rc_pro"].includes(kind.value);
+      issuedField.hidden = !["urssaf", "kbis"].includes(kind.value);
+    };
     kind.addEventListener("change", refreshHint);
     refreshHint();
     sheet({
       title: `Document · ${st.name}`,
-      body: [field("Type", kind), el("label", {}, [el("span", { text: "Valable jusqu'au" }), expires, hint]), field("Précision", label), field("Fichier", file)],
+      body: [field("Type", kind), insuranceFields, issuedField, el("label", {}, [el("span", { text: "Valable jusqu'au" }), expires, hint]), field("Précision", label), field("Fichier", file)],
       actions: [{ label: "Ajouter", primary: true, onClick: async () => {
-        await api(`/api/st/${st.id}/documents`, { method: "POST", body: { kind: kind.value, expiresOn: expires.value || null, label: label.value, file: await filePayload(file.files[0]) } });
+        await api(`/api/st/${st.id}/documents`, { method: "POST", body: { kind: kind.value, expiresOn: expires.value || null, issuedOn: issued.value || null, insurer: insurer.value, policyNumber: policy.value, label: label.value, file: await filePayload(file.files[0]) } });
         await views.subcontractor(st.id);
       } }],
     });

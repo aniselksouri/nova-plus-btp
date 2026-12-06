@@ -533,11 +533,11 @@
       const max = Math.max(1, ...months.map(([, v]) => v));
       fill(
         body,
-        el("div", { class: "stats" }, [stat(c.all ? "Commissions de l'équipe" : "Ma commission", money(c.total), `${c.items.length} devis signé(s) en ${c.year}`), stat("CA HT signé", money(c.sale)), stat("Déjà versé", "—", "Suivi des encaissements : iPaidThat (V3)")]),
+        el("div", { class: "stats" }, [stat(c.all ? "Commissions de l'équipe" : "Ma commission", money(c.total), `${c.items.length} devis signé(s) en ${c.year}`), stat("CA HT signé", money(c.sale)), stat("Déjà versé", money(c.paid), "au prorata de l'encaissé client")]),
         months.length ? el("section", { class: "card" }, [el("div", { class: "card-head" }, el("h2", { text: "Par mois" })), el("ul", { class: "bars" }, months.map(([m, v]) => el("li", {}, [el("span", { class: "muted small", text: monthLabel(m) }), el("span", { class: "bar" }, el("span", { style: `width:${(v / max) * 100}%` })), el("strong", { class: "num", text: money(v) })])))]) : null,
         c.bySeller ? el("section", { class: "card" }, [el("div", { class: "card-head" }, [el("h2", { text: "Par commercial" }), el("p", { class: "muted small", text: "Visible par l'administrateur uniquement." })]), el("div", { class: "table-wrap" }, el("table", { class: "table" }, [el("thead", {}, el("tr", {}, ["Commercial", "Devis", "CA HT", "Commission"].map((label, i) => el("th", { class: i ? "num" : "", text: label })))), el("tbody", {}, c.bySeller.map((s) => el("tr", {}, [el("td", { text: s.displayName }), el("td", { class: "num", text: String(s.count) }), el("td", { class: "num", text: money(s.sale) }), el("td", { class: "num strong", text: money(s.amount) })])))]))]) : null,
         el("section", { class: "card" }, [
-          el("div", { class: "card-head" }, [el("h2", { text: "Détail par devis signé" }), el("p", { class: "muted small", text: "Calculée sur le CA HT du devis. Versée au rythme des encaissements client ; le suivi automatique arrive avec iPaidThat (V3)." })]),
+          el("div", { class: "card-head" }, [el("h2", { text: "Détail par devis signé" }), el("p", { class: "muted small", text: "Calculée sur le CA HT du devis. Versée au prorata de ce que le client a payé, chaque semaine après validation du patron." })]),
           c.items.length
             ? el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
                 el("thead", {}, el("tr", {}, ["Devis", c.all ? "Commercial" : null, "Signé le", "CA HT", "Taux", "Commission", "Échéancier"].filter(Boolean).map((label, i) => el("th", { class: ["CA HT", "Taux", "Commission"].includes(label) ? "num" : "", text: label })))),
