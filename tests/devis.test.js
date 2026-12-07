@@ -81,7 +81,7 @@ test("parcours complet : devis signé sur place → bon de commande ST → chant
   await server.app.db.query("UPDATE users SET commission_rate = 5 WHERE email = 'karim@test.fr'");
 
   const { dossier } = ok(await admin.post("/api/dossiers", { clientName: "M. et Mme DURAND", siteAddress: "3 rue des Lilas, 59000 Lille", offPremises: true, commercialId: commercial.user.id }));
-  const { quote } = ok(await admin.post(`/api/dossiers/${dossier.id}/quotes`, { title: "Rénovation salle de bain" }));
+  const { quote } = ok(await admin.post(`/api/dossiers/${dossier.id}/quotes`, { title: "Rénovation salle de bain", executionDelay: "3 semaines" }));
   assert.match(quote.number, /^\d{4}-001$/);
   assert.equal(quote.commissionRate, 5);
   assert.deepEqual(quote.schedule.map((s) => s.percent), [30, 30, 30, 10]);
@@ -127,8 +127,8 @@ test("parcours complet : devis signé sur place → bon de commande ST → chant
   assert.equal((await admin.put(`/api/quotes/${quote.id}`, { title: "modif" })).status, 409, "devis envoyé : nouvelle version obligatoire");
 
   // Signature sur place.
-  assert.equal((await admin.post(`/api/quotes/${quote.id}/sign`, { signatureImage: PNG, signerName: "Paul Durand" })).status, 400, "« Bon pour accord » obligatoire");
-  const signed = ok(await admin.post(`/api/quotes/${quote.id}/sign`, { signatureImage: PNG, signerName: "Paul Durand", accepted: true }));
+  assert.equal((await admin.post(`/api/quotes/${quote.id}/sign`, { reducedVatCertified: true, signatureImage: PNG, signerName: "Paul Durand" })).status, 400, "« Bon pour accord » obligatoire");
+  const signed = ok(await admin.post(`/api/quotes/${quote.id}/sign`, { reducedVatCertified: true, signatureImage: PNG, signerName: "Paul Durand", accepted: true }));
   assert.equal(signed.quote.status, "signed");
   assert.match(signed.quote.signedUrl, /^\/uploads\/.+-signe\.pdf$/);
   assert.ok(signed.quote.withdrawalUntil, "rétractation calculée");
@@ -163,14 +163,14 @@ test("parcours complet : devis signé sur place → bon de commande ST → chant
   assert.equal(signed.quote.computed.sale, 2959.25);
 
   // Avenant : moins-value et travaux supplémentaires, payés à part.
-  const amendment = ok(await admin.post(`/api/quotes/${quote.id}/amendment`, { title: "TS peinture" })).quote;
+  const amendment = ok(await admin.post(`/api/quotes/${quote.id}/amendment`, { title: "TS peinture", executionDelay: "2 jours" })).quote;
   assert.equal(amendment.amendmentNo, 1);
   assert.equal(amendment.number, quote.number);
   let a = ok(await admin.post(`/api/quotes/${amendment.id}/lines-from-library`, { itemIds: [byCode["PLB-01"].id], subcontractorId: st.id })).quote;
   a = ok(await admin.put(`/api/quotes/${amendment.id}`, { lines: [{ ...a.lines[0], quantity: -1 }] })).quote;
   assert.ok(a.computed.sale < 0, "moins-value");
   assert.equal(a.lines[0].gridLaborCost, 180, "prix ST de la grille v2 en vigueur");
-  ok(await admin.post(`/api/quotes/${amendment.id}/sign`, { signatureImage: PNG, accepted: true }));
+  ok(await admin.post(`/api/quotes/${amendment.id}/sign`, { reducedVatCertified: true, signatureImage: PNG, accepted: true }));
   const dossierAfter = ok(await admin.get(`/api/dossiers/${dossier.id}`)).dossier;
   assert.equal(dossierAfter.recap.amendments, 1);
   assert.equal(dossierAfter.recap.signedSale, Math.round((2959.25 + a.computed.sale) * 100) / 100);
@@ -213,14 +213,15 @@ test("ligne sans prix ST validé : signature bloquée, forçage réservé à l'a
   const commercial = await loggedInClient(server, { email: "karim@test.fr", role: "commercial", name: "Karim" });
   const { dossier } = ok(await commercial.client.post("/api/dossiers", { clientName: "SCI Les Tilleuls" }));
   assert.equal(dossier.commercialId, commercial.user.id, "dossier rattaché au commercial");
-  const { quote } = ok(await commercial.client.post(`/api/dossiers/${dossier.id}/quotes`, {}));
+  const { quote } = ok(await commercial.client.post(`/api/dossiers/${dossier.id}/quotes`, { executionDelay: "3 semaines" }));
   const q = ok(await commercial.client.post(`/api/quotes/${quote.id}/lines-from-library`, { itemIds: [byCode["PEI-01"].id] })).quote;
-  assert.equal(q.computed.blocking[0].code, "no_st_price");
-  assert.equal(q.lines[0].laborCost, 9.5, "coût de référence de la bibliothèque en attendant la grille");
-  const refused = await commercial.client.post(`/api/quotes/${quote.id}/sign`, { signatureImage: PNG, accepted: true, force: true });
+  assert.equal(q.computed.blocking[0].code, "no_st_price", "la commerciale voit ce qui bloque la signature");
+  assert.equal(q.lines[0].laborCost, undefined, "sans le coût (jauge seule, cahier des charges § 3.2)");
+  assert.equal(ok(await admin.get(`/api/quotes/${quote.id}`)).quote.lines[0].laborCost, 9.5, "coût de référence de la bibliothèque en attendant la grille");
+  const refused = await commercial.client.post(`/api/quotes/${quote.id}/sign`, { reducedVatCertified: true, signatureImage: PNG, accepted: true, force: true });
   assert.equal(refused.status, 409);
   assert.equal(refused.data.code, "quote_blocked");
-  const forced = ok(await admin.post(`/api/quotes/${quote.id}/sign`, { signatureImage: PNG, accepted: true, force: true }));
+  const forced = ok(await admin.post(`/api/quotes/${quote.id}/sign`, { reducedVatCertified: true, signatureImage: PNG, accepted: true, force: true }));
   assert.equal(forced.quote.forced, true);
   assert.equal(forced.orders.length, 0, "aucun ST : pas de bon de commande");
   const [entry] = await server.app.db.query("SELECT details FROM audit_log WHERE action = 'quote.forced'");
@@ -238,9 +239,9 @@ test("document ST expiré : bon de commande bloqué, débloqué après mise à j
   assert.equal(compliance.blocked, true);
 
   const { dossier } = ok(await admin.post("/api/dossiers", { clientName: "Mme Martin" }));
-  const { quote } = ok(await admin.post(`/api/dossiers/${dossier.id}/quotes`, {}));
+  const { quote } = ok(await admin.post(`/api/dossiers/${dossier.id}/quotes`, { executionDelay: "3 semaines" }));
   ok(await admin.post(`/api/quotes/${quote.id}/lines-from-library`, { itemIds: [byCode["CAR-01"].id], subcontractorId: st.id }));
-  const signed = ok(await admin.post(`/api/quotes/${quote.id}/sign`, { method: "upload", file: { name: "devis-signe.pdf", type: "application/pdf", dataUrl: FAKE_PDF } }));
+  const signed = ok(await admin.post(`/api/quotes/${quote.id}/sign`, { reducedVatCertified: true, method: "upload", file: { name: "devis-signe.pdf", type: "application/pdf", dataUrl: FAKE_PDF } }));
   assert.equal(signed.orders[0].status, "blocked");
   assert.match(signed.orders[0].blockedReason, /URSSAF expirée/);
   assert.equal((await admin.get(`/api/orders/${signed.orders[0].id}/pdf`)).status, 409);

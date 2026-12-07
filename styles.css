@@ -3349,3 +3349,6 @@ td select:disabled {
 .portfolio-table th:nth-child(3) { width: 13%; }
 .portfolio-table th:nth-child(4) { width: 10%; }
 .portfolio-open strong, .portfolio-open small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-budget { display: block; grid-column: 1 / -1; padding: 6px 8px; border-radius: 9px; background: #f6f7fb; font-size: 12px; font-weight: 650; line-height: 1.35; }
+.st-budget.ok { color: #12805c; }
+.st-budget.over { color: #c2410c; }

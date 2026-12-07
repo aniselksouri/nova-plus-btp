@@ -272,7 +272,7 @@ window.ND = (() => {
                   box.checked ? chosen.set(item.id, item) : chosen.delete(item.id);
                   refreshCount();
                 });
-                return el("li", {}, el("label", {}, [box, el("span", {}, [el("strong", { text: item.label }), el("span", { class: "sub muted small", text: ` ${item.code} · ${item.lotName}` })]), el("span", { class: "meta", text: `${item.unit}${item.laborCost !== null ? ` · ST réf. ${money(item.laborCost)}` : ""}` })]));
+                return el("li", {}, el("label", {}, [box, el("span", {}, [el("strong", { text: item.label }), el("span", { class: "sub muted small", text: ` ${item.code} · ${item.lotName}` })]), el("span", { class: "meta", text: `${item.unit}${item.salePrice !== undefined ? ` · ${money(item.salePrice)} HT` : item.laborCost !== null && item.laborCost !== undefined ? ` · ST réf. ${money(item.laborCost)}` : ""}` })]));
               })
             : [el("li", { class: "empty", text: "Aucun ouvrage. Ajoutez-en dans l'onglet Bibliothèque." })]),
         );
@@ -308,6 +308,9 @@ window.ND = (() => {
     [/^#sous-traitants$/, "sous-traitants", () => views.subcontractors()],
     [/^#st\/([0-9a-f-]{36})$/, "sous-traitants", (id) => views.subcontractor(id)],
     [/^#grille\/([0-9a-f-]{36})$/, "sous-traitants", (id) => views.grid(id)],
+    [/^#conformite$/, "conformite", () => views.compliance()],
+    [/^#paiements$/, "paiements", () => views.payments()],
+    [/^#patron$/, "patron", () => views.boss()],
     [/^#exceptions$/, "exceptions", () => views.exceptions()],
   ];
 
@@ -568,16 +571,34 @@ window.ND = (() => {
 
   // ---------- Rapport des exceptions ----------
 
-  const EXCEPTION_KIND = { cost: "Coût ST hors grille", labor_price: "Prix prestation forcé", supply_price: "Prix fourniture forcé" };
+  const EXCEPTION_KIND = { cost: "Coût ST hors grille", labor_price: "Prix prestation forcé", supply_price: "Prix fourniture forcé", margin: "Marge sous le minimum validée", st_budget: "Dépassement du budget ST" };
 
   views.exceptions = async () => {
     setTitle("Exceptions de prix", "Où la marge se perd", "exceptions");
     const month = input({ type: "month", value: todayIso().slice(0, 7), "aria-label": "Mois" });
     const body = el("div", { class: "panel" });
-    fill(view, el("section", { class: "card" }, [el("div", { class: "toolbar" }, [field("Mois", month), el("p", { class: "muted small grow", text: "Lignes des devis envoyés ou signés ce mois-ci dont le coût ST ou le prix de vente sort de la grille, avec le motif saisi." })]), body]));
+    fill(view, el("section", { class: "card" }, [el("div", { class: "toolbar" }, [field("Mois", month), el("p", { class: "muted small grow", text: "Ce mois-ci : lignes hors grille, remises, devis validés sous la marge minimum et lots attribués au-dessus du budget ST, avec le motif saisi." })]), body]));
     const load = async () => {
       const { report } = await api(`/api/reports/exceptions?month=${month.value}`);
+      const pending = can("quotes.margin_approve") ? (await api("/api/reports/margin-approvals")).approvals : [];
       fill(body, 
+        pending.length
+          ? el("section", { class: "pending-approvals" }, [
+              el("h3", { text: `À valider (${pending.length})` }),
+              el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
+                el("thead", {}, el("tr", {}, ["Devis", "Demande", "Demandé par", "Motif", ""].map((label) => el("th", { text: label })))),
+                el("tbody", {}, pending.map((item) => el("tr", { class: "clickable", onclick: () => (window.location.hash = `#devis/${item.quoteId}`) }, [
+                  el("td", {}, [el("strong", { text: `${item.amendmentNo ? `Avenant ${item.amendmentNo} · ` : ""}${item.number} V${item.version}` }), el("span", { class: "sub", text: item.clientName })]),
+                  item.kind === "assignment"
+                    ? el("td", {}, [el("strong", { text: `Attribution à ${item.subcontractorName}` }), el("span", { class: "sub", text: `${item.lots.join(", ")} · ${money(item.price)}${item.budget !== null ? ` · budget ${money(item.budget)}` : ""}` })])
+                    : el("td", {}, [el("strong", { text: `Marge nette ${pct(item.netRate)}` }), el("span", { class: "sub", text: `minimum ${pct(item.minimum)}` })]),
+                  el("td", { text: item.requestedByName || "—" }),
+                  el("td", { text: item.reason || "—" }),
+                  el("td", { class: "actions" }, el("a", { class: "secondary mini", href: `#devis/${item.quoteId}`, text: "Ouvrir" })),
+                ]))),
+              ])),
+            ])
+          : null,
         el("div", { class: "stats" }, [stat("Exceptions", String(report.count)), stat("Impact sur la marge", money(report.lostMargin), "surcoûts ST + remises", report.lostMargin > 0 ? "bad" : "ok")]),
         report.items.length
           ? el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
@@ -587,7 +608,7 @@ window.ND = (() => {
                   el("td", {}, [el("strong", { text: `${item.amendmentNo ? `Avenant ${item.amendmentNo} · ` : ""}${item.number}` }), el("span", { class: "sub", text: item.clientName })]),
                   el("td", {}, [item.label, el("span", { class: "sub", text: [item.lotName, item.subcontractorName].filter(Boolean).join(" · ") })]),
                   el("td", { text: EXCEPTION_KIND[item.kind] || item.kind }),
-                  el("td", { class: "nowrap", text: `${money(item.reference)} → ${money(item.actual)}` }),
+                  el("td", { class: "nowrap", text: item.kind === "margin" ? `mini ${pct(item.reference)} → ${pct(item.actual)}` : item.kind === "st_budget" ? `budget ${money(item.reference)} → ${money(item.actual)}` : `${money(item.reference)} → ${money(item.actual)}` }),
                   el("td", { class: "num" }, [money(item.diffTotal), el("span", { class: "sub", text: item.diffRate !== null ? pct(item.diffRate) : "" })]),
                   el("td", { text: item.reason || "—" }),
                   el("td", { text: item.commercialName || "—" }),

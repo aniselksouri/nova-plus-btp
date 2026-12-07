@@ -70,3 +70,5 @@ body.nv-shell { padding-left: 248px; }
   .nv-nav, .nv-bar, .nv-scrim { display: none !important; }
   body.nv-shell { padding-left: 0; }
 }
+
+.nv-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #f59e0b; color: #1a1205; font-size: 11.5px; font-weight: 800; line-height: 20px; text-align: center; }

@@ -921,6 +921,13 @@ function renderLotSubcontractorSelect() {
   elements.lotSubcontractorSelect.innerHTML = subcontractorOptions("");
 }
 
+// Budget ST max figé à la signature du devis (patron uniquement, cahier des charges § 3.2 et § 6).
+function renderStBudget(lot) {
+  if (lot.stBudget === undefined || lot.stBudget === null || window.NovaSession?.user?.role !== "admin") return "";
+  const remaining = Number(lot.stBudget) - Number(lot.labor || 0);
+  return `<span class="st-budget ${remaining >= 0 ? "ok" : "over"}" title="Budget ST max = vente HT − marge visée${lot.targetMargin ? ` ${lot.targetMargin} %` : ""} − matériaux − commission">Budget ST max ${money(lot.stBudget)}<br>${remaining >= 0 ? "Reste" : "Dépassement"} ${remaining >= 0 ? "+" : "−"}${money(Math.abs(remaining))}</span>`;
+}
+
 function renderLots() {
   const project = activeProject();
   elements.lotsTable.innerHTML = "";
@@ -978,6 +985,7 @@ function renderLots() {
               <option value="subcontractor"${currentLaborType === "subcontractor" ? " selected" : ""}>Sous-traitant</option>
             </select>
           </label>
+          ${renderStBudget(lot)}
           <label class="select-shell subcontractor-shell">
             <span>Sous-traitant</span>
             <select data-lot-id="${lot.id}" data-lot-field="subcontractorId" ${currentLaborType === "subcontractor" ? "" : "disabled"} aria-label="Sous-traitant ${lot.name}">
@@ -4319,6 +4327,25 @@ async function loadStCompliance() {
   }
 }
 
+// Contrats ST pas encore signés des deux côtés (module devis) : affichés sur la ligne du chantier.
+let stContractsToSign = null;
+async function loadStContracts() {
+  try {
+    const response = await fetch("/api/contracts/to-sign", { credentials: "same-origin", cache: "no-store" });
+    if (!response.ok) return;
+    const { contracts } = await response.json();
+    stContractsToSign = new Map();
+    (contracts || []).forEach((contract) => {
+      if (!contract.projectId) return;
+      if (!stContractsToSign.has(contract.projectId)) stContractsToSign.set(contract.projectId, []);
+      stContractsToSign.get(contract.projectId).push(contract);
+    });
+    renderPortfolio();
+  } catch {
+    // Facultatif : module devis absent ou droit de lecture des contrats manquant.
+  }
+}
+
 function projectActions(project) {
   const actions = [];
   const horizon = Number(state.settings.invoiceWarningDays || 0);
@@ -4342,6 +4369,15 @@ function projectActions(project) {
       const expired = blocked.some((st) => (st.compliance.issues || []).some((issue) => issue.level === "expired"));
       actions.push({ tone: "red", label: expired ? "Docs ST expirés" : "Docs ST manquants", detail: blocked.map((st) => `${st.name} : ${(st.compliance.issues || []).map((issue) => issue.message).join(", ")}`).join(" · ") });
     }
+  }
+  const pendingContracts = stContractsToSign?.get(project.id) || [];
+  if (pendingContracts.length) {
+    const countersign = pendingContracts.some((contract) => contract.statusLabel === "à contresigner");
+    actions.push({
+      tone: "yellow",
+      label: pendingContracts.length > 1 ? `${pendingContracts.length} contrats ST à signer` : countersign ? "Contrat ST à contresigner" : "Contrat ST à signer",
+      detail: pendingContracts.map((contract) => `${contract.number} ${contract.subcontractorName} : ${contract.statusLabel}`).join(" · "),
+    });
   }
   const sale = projectSale(project);
   const real = projectReal(project);
@@ -4405,6 +4441,7 @@ async function initApp() {
   restoreLocalUi();
   renderAll();
   loadStCompliance();
+  loadStContracts();
 }
 
 initApp();
