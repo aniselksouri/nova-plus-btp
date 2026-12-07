@@ -246,12 +246,88 @@
     chantier.addEventListener("change", () => ((dossierFilter = chantier.value), reload().catch(fail)));
     fill(view, el("section", { class: "card pay-card" }, [
       statsBox,
-      el("div", { class: "toolbar pay-toolbar" }, [tabsBar, field("Chantier", chantier)]),
+      el("div", { class: "toolbar pay-toolbar" }, [tabsBar, field("Chantier", chantier), el("button", { class: "secondary", type: "button", text: "Relances", onclick: () => remindersSheet().catch(fail) })]),
       body,
       el("p", { class: "muted small", text: "Saisie manuelle en attendant iPaidThat : encaissements, factures reçues et paiements passeront en automatique une fois la banque branchée." }),
     ]));
     await reload();
   };
+
+  // ---------- Relances automatiques (Brevo) ----------
+  const REMINDER_KIND = { client_payment: "Client", st_document: "Sous-traitant" };
+  const REMINDER_SETTING = { client_payment: "clientPayments", st_document: "stDocuments" };
+  const MESSAGE_STATUS = { sent: ["ok", "Envoyé"], simulated: ["", "Test"], failed: ["bad", "Échec"] };
+
+  async function remindersSheet() {
+    const data = await api("/api/reminders");
+    const m = data.messaging;
+    const toggle = (key, label, hint) => {
+      const box = el("input", { type: "checkbox", checked: data.settings[key], disabled: !data.canEdit });
+      box.addEventListener("change", async () => {
+        try {
+          await api("/api/admin/company", { method: "PUT", body: { reminders: { ...data.settings, [key]: box.checked } } });
+          data.settings[key] = box.checked;
+          toast(box.checked ? "Relance activée." : "Relance désactivée.");
+        } catch (error) {
+          box.checked = !box.checked;
+          fail(error);
+        }
+      });
+      return el("label", { class: "check reminder-toggle" }, [box, el("span", {}, [el("strong", { text: label }), el("small", { class: "muted", text: hint })])]);
+    };
+    const journal = el("div");
+    const loadJournal = async () => {
+      const { messages } = await api("/api/messages");
+      fill(journal, messages.length
+        ? el("div", { class: "table-wrap" }, el("table", { class: "table" }, [
+            el("thead", {}, el("tr", {}, ["Date", "Canal", "Destinataire", "Objet", "État"].map((label) => el("th", { text: label })))),
+            el("tbody", {}, messages.map((msg) => el("tr", {}, [
+              el("td", { text: new Date(msg.createdAt || msg.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) }),
+              el("td", { text: msg.channel === "sms" ? "SMS" : "E-mail" }),
+              el("td", { text: msg.recipientName || msg.recipient_name || msg.recipient }),
+              el("td", { text: msg.subject || (msg.channel === "sms" ? "Code de signature" : "") }),
+              el("td", {}, el("span", { class: `badge ${(MESSAGE_STATUS[msg.status] || MESSAGE_STATUS.sent)[0]}`, text: (MESSAGE_STATUS[msg.status] || MESSAGE_STATUS.sent)[1], title: msg.error || "" })),
+            ]))),
+          ]))
+        : el("p", { class: "muted small", text: "Aucun envoi pour l'instant." }));
+    };
+    sheet({
+      title: "Relances automatiques",
+      cancelLabel: "Fermer",
+      intro: "Envoyées par e-mail chaque jour ouvré à partir de 9 h. Jamais deux fois la même relance.",
+      large: true,
+      body: [
+        el("p", { class: `messaging-status ${m.mode}` }, [el("strong", { text: m.label }), m.senderEmail ? ` · expéditeur ${m.senderEmail}` : ""]),
+        toggle("clientPayments", "Factures clients en retard", "Rappel à 3 jours de retard, relance à 10 jours, dernier rappel à 20 jours."),
+        toggle("stDocuments", "Documents des sous-traitants", "Kbis, décennale, RC pro, vigilance URSSAF : à l'approche de l'échéance, puis chaque semaine s'ils restent périmés ou manquants (4 fois au plus)."),
+        data.canEdit ? null : el("p", { class: "muted small", text: "Seul l'administrateur peut activer ou couper les relances." }),
+        el("h3", { text: `Prochaines relances${data.pending.length ? ` (${data.pending.length})` : ""}` }),
+        data.pending.length
+          ? el("ul", { class: "reminder-list" }, data.pending.map((item) => el("li", {}, [
+              el("span", { class: "badge", text: REMINDER_KIND[item.kind] || item.kind }),
+              el("span", {}, [el("strong", { text: item.to }), el("small", { class: "muted", text: ` · ${item.stage} · ${item.detail}` }), data.settings[REMINDER_SETTING[item.kind]] ? null : el("small", { class: "muted", text: " · relance coupée" })]),
+            ])))
+          : el("p", { class: "muted small", text: "Rien à relancer aujourd'hui." }),
+        el("h3", { text: "Dernières relances" }),
+        data.history.length
+          ? el("ul", { class: "reminder-list" }, data.history.slice(0, 15).map((item) => el("li", {}, [
+              el("span", { class: "muted", text: new Date(item.sentAt).toLocaleDateString("fr-FR") }),
+              el("span", {}, [el("strong", { text: item.recipient }), el("small", { class: "muted", text: ` · ${item.subject || item.stage}` })]),
+            ])))
+          : el("p", { class: "muted small", text: "Aucune relance envoyée pour l'instant." }),
+        data.canEdit ? el("details", { class: "journal", ontoggle: (event) => event.currentTarget.open && loadJournal().catch(fail) }, [el("summary", { text: "Journal des e-mails et SMS" }), journal]) : null,
+      ],
+      actions: data.canEdit && m.mode !== "off" ? [{
+        label: "Envoyer les relances maintenant",
+        primary: true,
+        onClick: async () => {
+          const result = await api("/api/reminders/run", { method: "POST", body: {} });
+          toast(result.sent ? `${result.sent} relance${result.sent > 1 ? "s" : ""} ${m.live ? "envoyée" : "simulée"}${result.sent > 1 ? "s" : ""}.` : "Aucune relance à envoyer.");
+          if (result.failed) toast(`${result.failed} envoi${result.failed > 1 ? "s" : ""} en échec : voir le journal.`, "error");
+        },
+      }] : [],
+    });
+  }
 
   // ---------- Vue patron ----------
   views.boss = async () => {

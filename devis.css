@@ -384,3 +384,33 @@ fieldset.choice legend { font-size: 12px; font-weight: 680; color: var(--muted);
   .pay-table.sites td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px; }
   .pay-table.sites td:last-child { grid-column: 1 / -1; }
 }
+
+/* ---------- Signature électronique, avenants ST, relances (Brevo) ---------- */
+.sheet p.warning, .card p.warning.small { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--yellow-soft); color: #6d4c06; font-size: 13px; line-height: 1.45; }
+.esign-steps { display: grid; gap: 6px; margin: 0; padding: 12px 14px 12px 34px; border-radius: 12px; background: var(--accent-soft); color: var(--ink); font-size: 13px; line-height: 1.45; }
+.esign-steps li::marker { color: var(--accent); font-weight: 800; }
+.proposals { display: grid; gap: 10px; margin: 4px 0 14px; }
+.proposal { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid #ecd9a6; border-left: 4px solid var(--yellow); border-radius: 12px; background: var(--yellow-soft); }
+.proposal strong { display: block; margin-bottom: 2px; }
+.proposal .sub { color: #6d4c06; line-height: 1.4; }
+.proposal button { flex: none; }
+.messaging-status { margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 13px; background: var(--green-soft); color: #0b6b54; }
+.messaging-status.test { background: var(--accent-soft); color: var(--accent); }
+.messaging-status.off { background: var(--red-soft); color: #7d1f31; }
+.reminder-toggle { align-items: flex-start !important; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.reminder-toggle input { margin-top: 2px; flex: none; }
+.reminder-toggle span { display: grid; gap: 2px; }
+.reminder-toggle small { font-weight: 500; line-height: 1.4; }
+.sheet h3 { margin: 8px 0 0; font-size: 14px; }
+.reminder-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.reminder-list li { display: flex; align-items: baseline; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--surface, #f8f9fb); line-height: 1.4; }
+.reminder-list li > .badge, .reminder-list li > .muted { flex: none; }
+.journal { margin-top: 6px; }
+.journal summary { cursor: pointer; font-weight: 700; color: var(--accent); padding: 6px 0; }
+.journal .table { font-size: 12.5px; }
+.compliance .actions { white-space: nowrap; }
+.request-when { display: block; margin-top: 4px; font-size: 11.5px; }
+@media (max-width: 640px) {
+  .proposal { flex-direction: column; align-items: stretch; }
+  .reminder-list li { flex-direction: column; gap: 2px; }
+}

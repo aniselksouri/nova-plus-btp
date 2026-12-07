@@ -316,9 +316,24 @@
     return `mailto:${encodeURIComponent(alert.email)}?subject=${encodeURIComponent("Documents à mettre à jour")}&body=${encodeURIComponent(lines.join("\n"))}`;
   }
 
+  // Demande de documents : envoi direct (Brevo) si configuré, sinon e-mail préparé dans la messagerie.
+  function requestCell(alert, canSend) {
+    if (!alert.email) return el("a", { class: "secondary mini", href: `#st/${alert.subcontractorId}`, title: "Pas d'e-mail sur la fiche", text: "Ouvrir la fiche" });
+    const when = el("small", { class: "muted request-when", text: alert.lastRequestedAt ? `Demandé le ${dateFr(alert.lastRequestedAt)}` : "" });
+    if (!canSend) return [el("a", { class: "secondary mini", href: requestMail(alert), text: "Redemander" }), when];
+    const button = el("button", { class: "secondary mini", type: "button", text: alert.lastRequestedAt ? "Relancer" : "Envoyer la demande", onclick: () => busy(button, async () => {
+      const result = await api(`/api/st/${alert.subcontractorId}/request-documents`, { method: "POST", body: {} });
+      when.textContent = `Demandé le ${dateFr(result.sentAt)}`;
+      button.textContent = "Relancer";
+      toast(result.simulated ? "Demande enregistrée (mode test : aucun e-mail réel)." : `Demande envoyée à ${alert.email}.`);
+    }).catch(fail) });
+    return [button, when];
+  }
+
   views.compliance = async () => {
     setTitle("Conformité des sous-traitants", "Documents à jour avant contrat et paiement", "conformite");
-    const { alerts } = await api("/api/compliance/st");
+    const { alerts, messaging } = await api("/api/compliance/st");
+    const canSend = can("st.write") && messaging && messaging.mode !== "off";
     const blocked = alerts.filter((alert) => alert.blocked).length;
     const expiring = alerts.filter((alert) => !alert.blocked).length;
     const vigilance = alerts.filter((alert) => alert.urssafToRequest && alert.vigilanceRequired).length;
@@ -341,13 +356,13 @@
               el("td", {}, alert.activeContracts
                 ? [`${alert.activeContracts} contrat${alert.activeContracts > 1 ? "s" : ""} · ${money(alert.activeAmount)} HT`, alert.vigilanceRequired ? el("span", { class: "sub", text: "Vigilance obligatoire tous les 6 mois" }) : null]
                 : el("span", { class: "muted", text: "Aucun contrat en cours" })),
-              el("td", { class: "actions" }, alert.email
-                ? el("a", { class: "secondary mini", href: requestMail(alert), text: "Redemander" })
-                : el("a", { class: "secondary mini", href: `#st/${alert.subcontractorId}`, title: "Pas d'e-mail sur la fiche", text: "Ouvrir la fiche" })),
+              el("td", { class: "actions" }, requestCell(alert, canSend)),
             ]))),
           ]))
         : el("div", { class: "empty", text: "Tous les sous-traitants engagés ont leurs documents à jour. Rien n'expire dans les 30 prochains jours." }),
-      el("p", { class: "muted small", text: "« Redemander » prépare un e-mail dans votre messagerie avec la liste des documents. Une fois reçus, déposez-les dans la fiche du sous-traitant : l'alerte disparaît d'elle-même." }),
+      el("p", { class: "muted small", text: canSend
+        ? `Le bouton envoie au sous-traitant un e-mail avec la liste des documents${messaging.live ? "" : " (mode test : aucun envoi réel)"}. Une fois reçus, déposez-les dans sa fiche : l'alerte disparaît d'elle-même.`
+        : "« Redemander » prépare un e-mail dans votre messagerie avec la liste des documents. Une fois reçus, déposez-les dans la fiche du sous-traitant : l'alerte disparaît d'elle-même." }),
     ]));
   };
 

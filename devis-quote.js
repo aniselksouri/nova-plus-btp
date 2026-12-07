@@ -162,13 +162,22 @@
           actions.push(el("button", { class: "secondary", type: "button", text: "Refusé", onclick: refuseSheet }));
         }
         if (["sent", "refused"].includes(quote.status)) actions.push(el("button", { class: "secondary", type: "button", text: "Nouvelle version", onclick: (event) => newVersion(event.currentTarget) }));
-        if (["draft", "sent"].includes(quote.status)) actions.push(el("button", { class: "primary", type: "button", text: "Faire signer", onclick: signSheet }));
+        if (["draft", "sent"].includes(quote.status)) {
+          actions.push(el("button", { class: "secondary", type: "button", text: "Signer sur place", title: "Signature sur la tablette, ou dépôt du devis signé", onclick: signSheet }));
+          actions.push(el("button", { class: "primary", type: "button", text: quote.signatureRequest?.status === "pending" ? "Renvoyer le lien" : "Envoyer pour signature", onclick: esignSheet }));
+        }
         if (quote.status === "signed" && quote.amendmentNo === 0) actions.push(el("button", { class: "primary", type: "button", text: "Ajouter un avenant", onclick: amendmentSheet }));
       }
       const info = [];
       if (quote.status === "sent") info.push(`Envoyé le ${dateFr(quote.sentAt)} : il ne se modifie plus, créez une nouvelle version pour changer un prix.`);
       if (quote.status === "signed") info.push(`Signé le ${dateFr(quote.signedAt)}${quote.signature?.signerName ? ` par ${quote.signature.signerName}` : ""} : coûts, marges et commission sont figés.${quote.amendmentNo === 0 ? " Toute modification passe par un avenant." : ""}`);
       if (quote.withdrawalUntil) info.push(`Délai de rétractation jusqu'au ${dateFr(quote.withdrawalUntil)}${quote.earlyStartRequested ? " (démarrage anticipé demandé par le client)" : ""}.`);
+      const request = quote.signatureRequest;
+      if (request && ["draft", "sent"].includes(quote.status)) {
+        if (request.status === "pending") info.push(`Signature électronique : lien envoyé le ${dateFr(request.sentAt)} à ${request.email}${request.viewedAt ? `, ouvert le ${dateFr(request.viewedAt)}` : ", pas encore ouvert"} · code ${request.channel === "sms" ? `par SMS au ${request.phoneMasked}` : "par e-mail"} · valable jusqu'au ${dateFr(request.expiresAt)}.`);
+        else if (["expired", "locked"].includes(request.status)) warnings.push(`Signature électronique : ${request.statusLabel.toLowerCase()}. Renvoyez un lien au client.`);
+        else if (request.status === "cancelled" && request.cancelReason === "Envoi impossible") warnings.push("Signature électronique : l'e-mail n'a pas pu partir. Vérifiez l'adresse du client et réessayez.");
+      }
       if (quote.status === "refused") info.push(`Refusé le ${dateFr(quote.refusedAt)}${quote.refusalReason ? ` : ${quote.refusalReason}` : ""}.`);
       if (quote.status === "superseded") info.push("Remplacé par une version plus récente.");
       const approval = quote.marginApproval;
@@ -195,6 +204,38 @@
           ...warnings.map((message) => el("p", { class: "warning", text: message })),
         ]) : null,
       );
+    }
+
+    // Signature électronique à distance : lien par e-mail, code par SMS, preuves et PDF signé automatiques.
+    function esignSheet() {
+      const request = quote.signatureRequest;
+      const name = input({ value: request?.signerName || quote.dossier.clientName || "" });
+      const email = input({ type: "email", value: request?.email || quote.dossier.clientEmail || "", placeholder: "client@exemple.fr", autocomplete: "off" });
+      const phone = input({ type: "tel", value: quote.dossier.clientPhone || "", placeholder: "06 12 34 56 78", autocomplete: "off" });
+      const total = quote.computed?.total;
+      sheet({
+        title: quote.amendmentNo ? "Envoyer l'avenant pour signature" : "Envoyer le devis pour signature",
+        intro: `${quote.amendmentNo ? `Avenant ${quote.amendmentNo} · ` : ""}Devis ${quote.number}${total !== undefined ? ` · ${money(total)} TTC` : ""}`,
+        body: [
+          el("ol", { class: "esign-steps" }, [
+            el("li", { text: "Le client reçoit un lien personnel par e-mail." }),
+            el("li", { text: "Il lit le devis, donne son accord et signe au doigt sur son téléphone." }),
+            el("li", { text: "Un code par SMS confirme que c'est bien lui." }),
+            el("li", { text: "Le devis passe en « Signé », le chantier est créé et le client reçoit son exemplaire avec le certificat." }),
+          ]),
+          field("Signataire", name),
+          el("div", { class: "fields-2" }, [field("E-mail du client", email), field("Mobile du client", phone, "Sans mobile, le code part par e-mail (preuve plus faible).")]),
+          request?.status === "pending" ? el("p", { class: "warning small", text: "Le lien envoyé précédemment sera annulé : seul le nouveau lien fonctionnera." }) : null,
+          quote.status === "draft" ? el("p", { class: "muted small", text: "L'envoi fige les prix de cette version, comme « Marquer envoyé »." }) : null,
+        ],
+        actions: [{ label: "Envoyer le lien", primary: true, onClick: async () => {
+          if (!email.value.trim()) return toast("Indiquez l'e-mail du client.", "error"), false;
+          await flush();
+          const result = await api(`/api/quotes/${id}/esign`, { method: "POST", body: { signerName: name.value, email: email.value, phone: phone.value } });
+          toast(`Lien de signature envoyé à ${result.request.email}.`);
+          await views.quote(id);
+        } }],
+      });
     }
 
     async function markSent(button) {
@@ -909,12 +950,44 @@
             el("tbody", {}, rows),
           ]))
         : null;
-      const form = canPrepare && free.length ? assignmentForm(free, { canValidate, seesBudgetHere }) : null;
+      // Avenant client sur un lot déjà confié : avenant ST proposé au même sous-traitant (§ 7).
+      const proposals = (quote.stAmendmentProposals || []).length ? el("div", { class: "proposals" }, quote.stAmendmentProposals.map((proposal) => el("div", { class: "proposal" }, [
+        el("div", {}, [
+          el("strong", { text: `Avenant ST à préparer · ${proposal.lots.join(", ")}` }),
+          el("span", { class: "sub", text: `Lot confié à ${proposal.subcontractorName} (contrat ${proposal.parentNumber}). Cet avenant client ${proposal.minus ? "retire" : "ajoute"} des travaux : faites le même avenant au sous-traitant.` }),
+          proposal.suggestedPrice !== null ? el("span", { class: "sub", text: `Coût ST des lignes de l'avenant : ${money(proposal.suggestedPrice)} HT` }) : null,
+        ]),
+        canPrepare ? el("button", { class: "primary mini", type: "button", text: "Préparer l'avenant ST", onclick: () => stAmendmentSheet(proposal, { canValidate }) }) : null,
+      ]))) : null;
+      // Un lot déjà confié sur le devis initial passe par l'avenant ST proposé, pas par un nouveau contrat.
+      const proposalLots = new Set((quote.stAmendmentProposals || []).flatMap((proposal) => proposal.lots));
+      const formLots = free.filter((name) => !proposalLots.has(name));
+      const form = canPrepare && formLots.length ? assignmentForm(formLots, { canValidate, seesBudgetHere }) : null;
       const waiting = active.filter((item) => item.status === "pending").length;
       const done = !free.length && lotNames.length
         ? el("p", { class: waiting ? "waiting" : "fine", text: waiting ? `Tous les lots sont confiés · ${waiting} attribution${waiting > 1 ? "s" : ""} en attente de validation du patron.` : "Tous les lots sont attribués : bons de commande créés." })
         : null;
-      return el("section", { class: "card assign-card" }, [head, table, form, done]);
+      return el("section", { class: "card assign-card" }, [head, proposals, table, form, done]);
+    }
+
+    function stAmendmentSheet(proposal, { canValidate }) {
+      const price = input({ inputmode: "decimal", value: proposal.suggestedPrice !== null ? fr(proposal.suggestedPrice) : "", placeholder: proposal.minus ? "Ex. -500" : "Ex. 1 000" });
+      const reason = input({ placeholder: "Obligatoire si le montant dépasse le budget" });
+      sheet({
+        title: `Avenant au contrat ${proposal.parentNumber}`,
+        intro: `${proposal.subcontractorName} · ${proposal.lots.join(", ")} · ${proposal.scopeLabel}`,
+        body: [
+          el("p", { class: "muted small", text: `Montant HT convenu avec le sous-traitant pour les travaux de cet avenant${proposal.minus ? " : négatif pour une moins-value (déduite des dernières échéances de son contrat)" : " : il est payé en 30 / 30 / 30 / 10, le solde avec celui du contrat initial"}.` }),
+          el("div", { class: "fields-2" }, [field("Montant de l'avenant HT", price), field("Motif", reason)]),
+          el("p", { class: "muted small", text: canValidate ? "Validation immédiate : l'avenant ST est créé, à envoyer au sous-traitant pour signature." : "Le patron valide, puis l'avenant ST est créé." }),
+        ],
+        actions: [{ label: canValidate ? "Créer l'avenant ST" : "Préparer pour validation", primary: true, onClick: async () => {
+          ({ quote } = await api(`/api/quotes/${id}/assignments`, { method: "POST", body: { lots: proposal.lots, subcontractorId: proposal.subcontractorId, scope: proposal.scope, price: price.value, reason: reason.value, parentContractId: proposal.parentContractId } }));
+          toast(canValidate ? "Avenant ST créé : ouvrez-le pour l'envoyer en signature." : "Avenant ST envoyé au patron pour validation.");
+          window.dispatchEvent(new Event("nova:approvals"));
+          await views.quote(id);
+        } }],
+      });
     }
 
     function assignmentForm(free, { canValidate, seesBudgetHere }) {
@@ -993,50 +1066,83 @@
       const fileInput = el("input", { type: "file", accept: "application/pdf,image/*" });
       const blocking = contract.compliance.issues.filter((issue) => issue.level !== "expiring");
       const row = (label, value) => el("div", {}, [el("dt", { text: label }), el("dd", { text: value || "—" })]);
+      const amendment = contract.isAmendment;
+      const request = contract.signatureRequest;
+      const acceptance = contract.acceptanceRequest;
+      const requestDetail = (req, who) => (req?.status === "pending" ? `lien envoyé le ${dateFr(req.sentAt)} à ${req.email}${req.viewedAt ? `, ouvert le ${dateFr(req.viewedAt)}` : ", pas encore ouvert"}` : req && ["expired", "locked"].includes(req.status) ? `${req.statusLabel.toLowerCase()} : renvoyez un lien ${who}` : "");
+      const stSigned = contract.stSignature;
       const steps = [
-        { done: !draft, label: "Fiche complète et envoyée au sous-traitant", detail: contract.sentAt ? `le ${dateFr(contract.sentAt)}` : "" },
-        { done: contract.status === "signed", label: "Contrat signé par le sous-traitant puis par le patron", detail: contract.signedAt ? `déposé le ${dateFr(contract.signedAt)}` : "" },
-        { done: Boolean(contract.clientAcceptedAt), label: "Annexe 1 signée par le client (acceptation du sous-traitant)", detail: contract.clientAcceptedAt ? `déposée le ${dateFr(contract.clientAcceptedAt)}` : "" },
-        { done: contract.completionStatus !== "none", label: "PV de fin de chantier signé (annexe 2)", detail: contract.completion ? `visite du ${dateFr(contract.completion.visitOn)}${contract.completion.reserves.length ? ` · ${contract.completion.reserves.length} réserve${contract.completion.reserves.length > 1 ? "s" : ""}` : " · sans réserve"}` : "" },
-        { done: contract.completionStatus === "clear", label: "Solde de 10 % débloqué", detail: contract.completion?.liftedOn ? `réserves levées le ${dateFr(contract.completion.liftedOn)}` : contract.balanceUnlockedAt ? `le ${dateFr(contract.balanceUnlockedAt)}` : "" },
+        { done: !draft, label: amendment ? "Avenant complet et envoyé au sous-traitant" : "Fiche complète et envoyée au sous-traitant", detail: contract.sentAt ? `le ${dateFr(contract.sentAt)}` : "" },
+        { done: Boolean(stSigned) || contract.status === "signed", label: "Signé par le sous-traitant", detail: stSigned ? `${stSigned.signerName}, le ${dateFr(stSigned.signedAt)} (signature électronique)` : contract.status === "signed" ? "contrat papier déposé" : requestDetail(request, "au ST") },
+        { done: contract.status === "signed", label: "Contresigné par le patron", detail: contract.companySignature ? `le ${dateFr(contract.companySignature.signedAt)}` : contract.signedAt ? `déposé le ${dateFr(contract.signedAt)}` : stSigned ? "à faire maintenant" : "" },
+        ...(amendment ? [] : [
+          { done: Boolean(contract.clientAcceptedAt), label: "Annexe 1 signée par le client (acceptation du sous-traitant)", detail: contract.clientAcceptedAt ? `le ${dateFr(contract.clientAcceptedAt)}` : requestDetail(acceptance, "au client") },
+          { done: contract.completionStatus !== "none", label: "PV de fin de chantier signé (annexe 2)", detail: contract.completion ? `visite du ${dateFr(contract.completion.visitOn)}${contract.completion.reserves.length ? ` · ${contract.completion.reserves.length} réserve${contract.completion.reserves.length > 1 ? "s" : ""}` : " · sans réserve"}` : "" },
+          { done: contract.completionStatus === "clear", label: "Solde de 10 % débloqué", detail: contract.completion?.liftedOn ? `réserves levées le ${dateFr(contract.completion.liftedOn)}` : contract.balanceUnlockedAt ? `le ${dateFr(contract.balanceUnlockedAt)}` : "" },
+        ]),
       ];
       const reserves = contract.completion?.reserves || [];
       const actions = [];
-      if (draft) actions.push({ label: "Marquer envoyé au ST", primary: true, onClick: async () => {
-        await saveDates();
-        await api(`/api/contracts/${contractId}/sent`, { method: "POST", body: {} });
-        toast("Contrat envoyé : fiche figée.");
+      const sendEsign = async () => {
+        if (draft) await saveDates();
+        const result = await api(`/api/contracts/${contractId}/esign`, { method: "POST", body: {} });
+        toast(`Lien de signature envoyé à ${result.contract.signatureRequest?.email || "au sous-traitant"}.`);
         await views.quote(id);
-      } });
-      if (contract.status === "sent") actions.push({ label: "Déposer le contrat signé", primary: true, onClick: async () => {
-        if (!fileInput.files[0]) return toast("Joignez le contrat signé.", "error"), false;
-        await api(`/api/contracts/${contractId}/signed`, { method: "POST", body: { file: await filePayload(fileInput.files[0]) } });
-        toast("Contrat signé enregistré.");
-        await views.quote(id);
-      } });
-      if (contract.status === "signed" && !contract.clientAcceptedAt) actions.push({ label: "Déposer l'annexe 1 signée", primary: true, onClick: async () => {
-        if (!fileInput.files[0]) return toast("Joignez l'annexe 1 signée par le client.", "error"), false;
-        await api(`/api/contracts/${contractId}/client-acceptance`, { method: "POST", body: { file: await filePayload(fileInput.files[0]) } });
-        toast("Acceptation du client enregistrée.");
-        await views.quote(id);
-      } });
-      if (contract.status === "signed" && contract.completionStatus === "none") actions.push({ label: "Enregistrer le PV de fin de chantier", primary: Boolean(contract.clientAcceptedAt), onClick: ({ close }) => { close(); completionSheet(contract); } });
+      };
+      const paperFile = !draft && !(contract.status === "signed" && (contract.clientAcceptedAt || amendment)) && !(contract.status === "sent" && stSigned);
+      if (draft) {
+        actions.push({ label: "Marquer envoyé (papier)", onClick: async () => {
+          await saveDates();
+          await api(`/api/contracts/${contractId}/sent`, { method: "POST", body: {} });
+          toast("Contrat envoyé : fiche figée.");
+          await views.quote(id);
+        } });
+        actions.push({ label: "Envoyer au ST pour signature", primary: true, onClick: sendEsign });
+      }
+      if (contract.status === "sent" && !stSigned) {
+        actions.push({ label: "Déposer le contrat signé", onClick: async () => {
+          if (!fileInput.files[0]) return toast("Joignez le contrat signé.", "error"), false;
+          await api(`/api/contracts/${contractId}/signed`, { method: "POST", body: { file: await filePayload(fileInput.files[0]) } });
+          toast("Contrat signé enregistré.");
+          await views.quote(id);
+        } });
+        actions.push({ label: request?.status === "pending" ? "Renvoyer le lien au ST" : "Envoyer au ST pour signature", primary: true, onClick: sendEsign });
+      }
+      if (contract.status === "sent" && stSigned && can("st.assign_validate")) actions.push({ label: "Contresigner", primary: true, onClick: ({ close }) => { close(); countersignSheet(contract); } });
+      if (contract.status === "signed" && !contract.clientAcceptedAt && !amendment) {
+        actions.push({ label: "Déposer l'annexe 1 signée", onClick: async () => {
+          if (!fileInput.files[0]) return toast("Joignez l'annexe 1 signée par le client.", "error"), false;
+          await api(`/api/contracts/${contractId}/client-acceptance`, { method: "POST", body: { file: await filePayload(fileInput.files[0]) } });
+          toast("Acceptation du client enregistrée.");
+          await views.quote(id);
+        } });
+        actions.push({ label: acceptance?.status === "pending" ? "Renvoyer l'annexe 1 au client" : "Envoyer l'annexe 1 au client", primary: !contract.clientAcceptedAt, onClick: async () => {
+          const result = await api(`/api/contracts/${contractId}/acceptance-esign`, { method: "POST", body: {} });
+          toast(`Annexe 1 envoyée à ${result.contract.acceptanceRequest?.email || "au client"} pour signature.`);
+          await views.quote(id);
+        } });
+      }
+      if (contract.status === "signed" && contract.completionStatus === "none" && !amendment) actions.push({ label: "Enregistrer le PV de fin de chantier", primary: Boolean(contract.clientAcceptedAt), onClick: ({ close }) => { close(); completionSheet(contract); } });
       if (contract.completionStatus === "reserves") actions.push({ label: "Constater la levée des réserves", primary: true, onClick: ({ close }) => { close(); liftSheet(contract); } });
       sheet({
-        title: `Contrat ${contract.number}`,
-        intro: `${f.B.name} · ${f.D.lots} · ${f.D.scopeLabel} · ${money(f.D.price)} HT`,
+        title: amendment ? `Avenant ${contract.number}` : `Contrat ${contract.number}`,
+        intro: amendment
+          ? `${f.B.name} · ${f.D.lots} · ${Number(f.D.price) < 0 ? "moins-value" : "plus-value"} de ${money(f.D.price)} HT · contrat initial ${contract.parentNumber} (${money(contract.parentPrice)} HT → ${money(Number(contract.parentPrice) + Number(f.D.price))} HT)`
+          : `${f.B.name} · ${f.D.lots} · ${f.D.scopeLabel} · ${money(f.D.price)} HT`,
         large: true,
         cancelLabel: "Fermer",
         body: [
           el("div", { class: "contract-top" }, [
             statusBadge(contract.status === "signed" ? "signed" : contract.status === "sent" ? "sent" : "draft", contract.statusLabel),
-            el("a", { class: "secondary mini", href: `/api/contracts/${contractId}/pdf`, target: "_blank", rel: "noopener", text: draft ? "Aperçu du contrat (PDF)" : "Contrat (PDF)" }),
+            el("a", { class: "secondary mini", href: `/api/contracts/${contractId}/pdf`, target: "_blank", rel: "noopener", text: amendment ? (draft ? "Aperçu de l'avenant (PDF)" : "Avenant (PDF)") : draft ? "Aperçu du contrat (PDF)" : "Contrat (PDF)" }),
             contract.signedUrl ? el("a", { class: "secondary mini", href: contract.signedUrl, target: "_blank", rel: "noopener", text: "Contrat signé" }) : null,
             contract.clientAcceptanceUrl ? el("a", { class: "secondary mini", href: contract.clientAcceptanceUrl, target: "_blank", rel: "noopener", text: "Annexe 1 signée" }) : null,
-            ["sent", "signed"].includes(contract.status) ? el("a", { class: "secondary mini", href: `/api/contracts/${contractId}/completion-pdf`, target: "_blank", rel: "noopener", text: contract.completion ? "PV rempli (PDF)" : "PV à imprimer (PDF)" }) : null,
+            ["sent", "signed"].includes(contract.status) && !amendment ? el("a", { class: "secondary mini", href: `/api/contracts/${contractId}/completion-pdf`, target: "_blank", rel: "noopener", text: contract.completion ? "PV rempli (PDF)" : "PV à imprimer (PDF)" }) : null,
             contract.completion?.signedUrl ? el("a", { class: "secondary mini", href: contract.completion.signedUrl, target: "_blank", rel: "noopener", text: "PV signé" }) : null,
             contract.completion?.liftedUrl ? el("a", { class: "secondary mini", href: contract.completion.liftedUrl, target: "_blank", rel: "noopener", text: "Levée des réserves" }) : null,
           ]),
+          contract.status === "sent" && stSigned && !can("st.assign_validate") ? el("div", { class: "alerts" }, [el("p", { class: "fine", text: `Signé par ${stSigned.signerName} le ${dateFr(stSigned.signedAt)} : en attente de la contre-signature du patron.` })]) : null,
+          contract.amendments?.length ? el("div", { class: "alerts" }, [el("p", { class: "fine" }, [el("strong", { text: "Avenants : " }), contract.amendments.map((item) => `${item.number} (${money(item.price)} HT, ${item.statusLabel.toLowerCase()})`).join(" · ")])]) : null,
           contract.completionStatus === "clear" ? el("div", { class: "alerts" }, [el("p", { class: "fine" }, [el("strong", { text: "Solde de 10 % débloqué : " }), `${money(f.E[f.E.length - 1]?.amount || 0)} HT facturable par le sous-traitant.`])]) : null,
           reserves.length ? el("div", { class: "reserve-list" }, [
             el("h4", { text: contract.completionStatus === "reserves" ? "Réserves à lever" : "Réserves levées" }),
@@ -1045,19 +1151,42 @@
           blocking.length ? el("div", { class: "alerts" }, [el("p", { class: "blocking" }, [el("strong", { text: "Envoi bloqué : " }), blocking.map((issue) => issue.message).join(" · "), el("br"), el("small", { text: "À mettre à jour dans les documents de la fiche du sous-traitant." })])]) : null,
           contract.missing.length ? el("div", { class: "alerts" }, [el("p", { class: "warning" }, [el("strong", { text: "À compléter avant l'envoi : " }), contract.missing.join(" · "), el("br"), el("small", { text: "Entreprise : Administration › Entreprise. Sous-traitant : sa fiche (bouton Compléter depuis le SIRET) et ses documents." })])]) : null,
           el("ol", { class: "contract-steps" }, steps.map((step) => el("li", { class: step.done ? "done" : "" }, [el("span", { class: "dot", "aria-hidden": "true", text: step.done ? "✓" : "" }), el("span", {}, [step.label, step.detail ? el("small", { text: ` · ${step.detail}` }) : null])]))),
-          el("div", { class: "fields-2 contract-dates" }, [field("Début des travaux", start), field("Fin des travaux", end)]),
+          amendment ? null : el("div", { class: "fields-2 contract-dates" }, [field("Début des travaux", start), field("Fin des travaux", end)]),
           el("dl", { class: "facts contract-facts" }, [
             row("A · Entreprise", [f.A.name, f.A.representative].filter(Boolean).join(" · ")),
             row("B · Sous-traitant", [f.B.name, f.B.legalForm, f.B.siret && `SIRET ${f.B.siret}`].filter(Boolean).join(" · ")),
             row("Décennale", f.B.decennale),
             row("C · Chantier", [f.C.siteAddress, f.C.quote].filter(Boolean).join(" · ")),
-            row("E · Échéancier", f.E.map((step) => `${step.percent} % ${money(step.amount)}`).join(" · ")),
+            row("E · Échéancier", f.E.length ? f.E.map((step) => `${step.percent} % ${money(step.amount)}`).join(" · ") : "Moins-value déduite des dernières échéances du contrat initial"),
           ]),
-          ["sent", "signed"].includes(contract.status) && !(contract.status === "signed" && contract.clientAcceptedAt)
-            ? field(contract.status === "sent" ? "Contrat signé (PDF ou photo)" : "Annexe 1 signée par le client (PDF ou photo)", fileInput, contract.status === "sent" ? "Signature papier ou prestataire de signature électronique." : "Loi de 1975 : le client accepte le sous-traitant et ses conditions de paiement.")
+          paperFile
+            ? field(contract.status === "sent" ? "Ou : contrat signé sur papier (PDF ou photo)" : "Ou : annexe 1 signée sur papier (PDF ou photo)", fileInput, contract.status === "sent" ? "Si le sous-traitant a signé un exemplaire papier : il remplace la signature électronique." : "Loi de 1975 : le client accepte le sous-traitant et ses conditions de paiement.")
             : null,
         ],
         actions,
+      });
+    }
+
+    // Contre-signature du patron, après la signature électronique du sous-traitant.
+    function countersignSheet(contract) {
+      const pad = signaturePad();
+      sheet({
+        title: `Contresigner ${contract.isAmendment ? "l'avenant" : "le contrat"} ${contract.number}`,
+        intro: `${contract.fiche.B.name} a signé le ${dateFr(contract.stSignature.signedAt)} · ${money(contract.fiche.D.price)} HT`,
+        body: [
+          el("p", { class: "muted small" }, [
+            "Relisez ",
+            el("a", { class: "link", href: `/api/contracts/${contract.id}/pdf`, target: "_blank", rel: "noopener", text: contract.isAmendment ? "l'avenant (PDF)" : "le contrat (PDF)" }),
+            `, puis signez pour ${contract.fiche.A.name || "l'entreprise"}${contract.fiche.A.representative ? ` (${contract.fiche.A.representative})` : ""}. Le sous-traitant reçoit aussitôt son exemplaire signé par e-mail.`,
+          ]),
+          pad.node,
+        ],
+        actions: [{ label: "Signer et envoyer au ST", primary: true, onClick: async () => {
+          if (pad.isEmpty()) return toast("Signez dans le cadre.", "error"), false;
+          await api(`/api/contracts/${contract.id}/countersign`, { method: "POST", body: { signatureImage: pad.toDataUrl() } });
+          toast("Contrat signé par les deux parties : exemplaire envoyé au sous-traitant.");
+          await views.quote(id);
+        } }],
       });
     }
 
