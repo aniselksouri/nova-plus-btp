@@ -951,7 +951,10 @@ function renderLots() {
       <td class="lot-name">
         <div class="lot-title-row">
           <strong>${escapeHtml(lot.name)}</strong>
-          <button type="button" data-delete-lot="${lot.id}" aria-label="Supprimer ${escapeHtml(lot.name)}">Supprimer</button>
+          <span class="lot-title-actions">
+            <button type="button" data-rename-lot="${lot.id}" aria-label="Renommer ${escapeHtml(lot.name)}">Renommer</button>
+            <button type="button" data-delete-lot="${lot.id}" aria-label="Supprimer ${escapeHtml(lot.name)}">Supprimer</button>
+          </span>
         </div>
         <span class="small-note">${escapeHtml(lot.source)}</span>
         ${renderLotDetails(lot)}
@@ -1032,10 +1035,10 @@ function renderLotDetails(lot) {
           .map(
             (line, index) => `
               <div class="lot-detail-line">
-                <span>${escapeHtml(line.code ? `${line.code} - ${line.label}` : line.label)}</span>
+                <span>${escapeHtml(detailLineText(line))}</span>
                 <strong>${money(line.amount)}</strong>
-                <select data-detail-lot-id="${lot.id}" data-detail-line-index="${index}">
-                  ${lotOptions(lot.name)}
+                <select data-detail-lot-id="${lot.id}" data-detail-line-index="${index}" aria-label="Lot de la ligne ${escapeHtml(detailLineText(line))}">
+                  ${lotOptions(lot.name, activeProject().lots.filter((item) => (item.amendmentId || "") === (lot.amendmentId || "")).map((item) => item.name))}
                 </select>
               </div>
             `
@@ -1377,7 +1380,7 @@ function renderPdf() {
       </div>
       <div class="import-edit-controls">
         <input type="number" step="0.01" aria-label="Montant HT ligne ${index + 1}" data-import-edit="amount" data-import-index="${index}" value="${Number(line.amount)}" />
-        <select data-import-line-index="${index}" aria-label="Lot ligne ${index + 1}">${lotOptions(line.lot)}</select>
+        <select data-import-line-index="${index}" aria-label="Lot ligne ${index + 1}">${lotOptions(line.lot, (state.pendingImport?.lines || state.extractedLines).map((item) => item.lot))}</select>
         <button type="button" class="upload-button compact" data-remove-import-line="${index}">Retirer</button>
       </div>`;
     elements.extractedLines.appendChild(item);
@@ -1435,11 +1438,51 @@ function renderImportReview() {
   `;
 }
 
-function lotOptions(selectedLot) {
-  const names = [...new Set([selectedLot, ...state.library.map((lot) => lot.name), "Moins-value", "Remise commerciale", "Frais chantier", "Gros oeuvre", "Électricité", "Plomberie", "Salle de bain", "Placo isolation", "Revêtements", "Menuiserie", "Peinture", "À classer"])];
-  return names
-    .map((name) => `<option value="${escapeHtml(name)}"${name === selectedLot ? " selected" : ""}>${escapeHtml(name)}</option>`)
-    .join("");
+// Lots proposés pour une ligne : ceux du chantier d'abord, puis la bibliothèque et les lots usuels,
+// et « Nouveau lot… » pour en créer un sans quitter la fiche.
+const NEW_LOT_VALUE = "__nouveau_lot__";
+
+function lotOptions(selectedLot, projectLotNames = []) {
+  const option = (name) => `<option value="${escapeHtml(name)}"${name === selectedLot ? " selected" : ""}>${escapeHtml(name)}</option>`;
+  const own = [...new Set([selectedLot, ...projectLotNames].filter(Boolean))];
+  const others = [...new Set([...state.library.map((lot) => lot.name), "Moins-value", "Remise commerciale", "Frais chantier", "Gros oeuvre", "Électricité", "Plomberie", "Salle de bain", "Placo isolation", "Revêtements", "Menuiserie", "Peinture", "À classer"])].filter((name) => name && !own.includes(name));
+  return [
+    `<optgroup label="Lots de ce chantier">${own.map(option).join("")}</optgroup>`,
+    others.length ? `<optgroup label="Autres lots">${others.map(option).join("")}</optgroup>` : "",
+    `<option value="${NEW_LOT_VALUE}">＋ Nouveau lot…</option>`,
+  ].join("");
+}
+
+// Nom de lot saisi par l'utilisateur : espaces nettoyés, 80 caractères au plus.
+function askLotName(message, current = "") {
+  const answer = window.prompt(message, current);
+  if (answer === null) return "";
+  const name = normalizeSpaces(answer).slice(0, 80);
+  if (!name) alert("Le nom du lot ne peut pas être vide.");
+  return name;
+}
+
+// Libellé d'une ligne de devis : le code n'est pas répété quand le libellé le contient déjà (« 1.1.1 - 1.1.1 - … »).
+function detailLineText(line) {
+  const code = normalizeSpaces(line.code || "");
+  const label = String(line.label || "");
+  if (!code || label.trim().startsWith(code)) return label;
+  return `${code} - ${label}`;
+}
+
+// Renommer un lot : ses lignes de devis et les commandes matériaux classées sous l'ancien nom suivent.
+// Le nom d'origine d'un lot issu d'un devis signé est gardé (quoteLotName) pour ne pas perdre le lien.
+function renameProjectLot(project, lot, newName) {
+  const previous = lot.name;
+  if (lot.novaQuoteId && !lot.quoteLotName) lot.quoteLotName = previous;
+  lot.name = newName;
+  (lot.extractedLines || []).forEach((line) => {
+    line.lot = newName;
+  });
+  (project.supplyOrders || []).forEach((order) => {
+    if (order.category === previous) order.category = newName;
+  });
+  state.extractedLines = project.lots.flatMap((item) => item.extractedLines || []);
 }
 
 function renderBilling() {
@@ -2704,12 +2747,18 @@ function subcontractorOptions(selectedId = "") {
   if (!state.subcontractors.length) {
     return `<option value="">Aucun sous-traitant</option>`;
   }
+  // Toute la liste (fiches du module Sous-traitants comprises), triée par nom : taper les premières
+  // lettres dans la liste va directement au bon sous-traitant. Les métiers étant saisis librement,
+  // un regroupement par métier éparpillerait la liste.
+  const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
   return [
-    `<option value="">Choisir</option>`,
-    ...state.subcontractors.map(
-      (subcontractor) =>
-        `<option value="${subcontractor.id}"${subcontractor.id === selectedId ? " selected" : ""}>${escapeHtml(subcontractor.companyName)}${subcontractor.trade ? ` · ${escapeHtml(subcontractor.trade)}` : ""}</option>`
-    ),
+    `<option value="">Choisir (${state.subcontractors.length})</option>`,
+    ...[...state.subcontractors]
+      .sort((a, b) => collator.compare(normalizeSpaces(a.companyName || ""), normalizeSpaces(b.companyName || "")))
+      .map(
+        (subcontractor) =>
+          `<option value="${escapeHtml(subcontractor.id)}"${subcontractor.id === selectedId ? " selected" : ""}>${escapeHtml(subcontractor.companyName)}${subcontractor.trade ? ` · ${escapeHtml(subcontractor.trade)}` : ""}</option>`
+      ),
   ].join("");
 }
 
@@ -2880,6 +2929,23 @@ function bindEvents() {
         state.activeProjectId = state.projects.find((item) => !item.archived && item.id !== project.id)?.id || project.id;
       }
       state.activeView = "projects";
+      saveState();
+      renderAll();
+      return;
+    }
+
+    const renameLotButton = event.target.closest("[data-rename-lot]");
+    if (renameLotButton) {
+      const project = activeProject();
+      const lot = project.lots.find((item) => item.id === renameLotButton.dataset.renameLot);
+      if (!lot) return;
+      const name = askLotName(`Nouveau nom du lot « ${lot.name} »`, lot.name);
+      if (!name || name === lot.name) return;
+      if (project.lots.some((item) => item.id !== lot.id && item.name === name && (item.amendmentId || "") === (lot.amendmentId || ""))) {
+        alert(`Un lot « ${name} » existe déjà sur ce chantier. Pour regrouper, déplacez les lignes du devis vers ce lot.`);
+        return;
+      }
+      renameProjectLot(project, lot, name);
       saveState();
       renderAll();
       return;
@@ -3114,7 +3180,12 @@ function bindEvents() {
     if (event.target.matches("[data-import-line-index]")) {
       const index = Number(event.target.dataset.importLineIndex);
       if (!state.pendingImport?.lines[index]) return;
-      state.pendingImport.lines[index].lot = event.target.value;
+      const lotName = event.target.value === NEW_LOT_VALUE ? askLotName("Nom du nouveau lot") : event.target.value;
+      if (!lotName) {
+        renderAll();
+        return;
+      }
+      state.pendingImport.lines[index].lot = lotName;
       state.pendingImport.confirmedTotal = false;
       state.extractedLines = state.pendingImport.lines;
       saveState();
@@ -3123,7 +3194,12 @@ function bindEvents() {
     }
 
     if (event.target.matches("[data-detail-lot-id]")) {
-      reassignProjectDetailLine(event.target.dataset.detailLotId, Number(event.target.dataset.detailLineIndex), event.target.value);
+      const lotName = event.target.value === NEW_LOT_VALUE ? askLotName("Nom du nouveau lot (la ligne y sera déplacée)") : event.target.value;
+      if (!lotName) {
+        renderAll();
+        return;
+      }
+      reassignProjectDetailLine(event.target.dataset.detailLotId, Number(event.target.dataset.detailLineIndex), lotName);
       saveState();
       renderAll();
     }
