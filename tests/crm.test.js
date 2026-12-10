@@ -72,6 +72,18 @@ test("normalisation : téléphone FR, e-mail, champs de formulaires WordPress", 
   assert.equal(lead.need, "Refaire la toiture");
   assert.equal(lead.campaign, "toiture-hiver");
   assert.equal(lead.details._wpcf7, undefined);
+  assert.equal(lead.isTest, false);
+  // Corps envoyé par l'extension WordPress « Nova+ Leads » (WPForms, champs rangés par type).
+  const wp = intake.websiteLeadInput({ form_name: "Contact", entry_id: "481", page_url: "https://www.habitatsurmesure.fr/contact/", nom: "Léa Martin", telephone: "06 11 22 33 44", email: "lea@ex.fr", ville: "Lille", message: "Rénover la cuisine", "Type de bien": "Maison", is_test: "1" });
+  assert.equal(wp.name, "Léa Martin");
+  assert.equal(wp.phone, "06 11 22 33 44");
+  assert.equal(wp.city, "Lille");
+  assert.equal(wp.need, "Rénover la cuisine");
+  assert.equal(wp.formName, "Contact");
+  assert.equal(wp.externalId, "481");
+  assert.equal(wp.utm.page_url, "https://www.habitatsurmesure.fr/contact/");
+  assert.equal(wp.isTest, true);
+  assert.deepEqual(wp.details, { "Type de bien": "Maison" });
 });
 
 test("Meta Lead Ads : vérification, signature, lecture du lead, campagne conservée, pas de doublon", async (t) => {

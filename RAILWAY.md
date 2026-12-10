@@ -140,24 +140,14 @@ L'écran Objectifs et réglages › **Branchements des formulaires** (administra
 
 ### Site WordPress
 
-Le formulaire est transmis par le serveur WordPress, jamais par le navigateur du visiteur (la clé resterait visible). Exemple pour Contact Form 7, à placer dans le `functions.php` du thème enfant ou un petit plugin :
+Extension prête à installer : `integrations/wordpress/nova-plus-leads/` (WPForms et Contact Form 7). Elle envoie chaque demande depuis le serveur WordPress, jamais depuis le navigateur du visiteur : la clé ne quitte pas le serveur, et l'e-mail habituel du formulaire continue de partir.
 
-```php
-add_action('wpcf7_before_send_mail', function ($form) {
-  $submission = WPCF7_Submission::get_instance();
-  if (!$submission) return;
-  $data = $submission->get_posted_data();
-  $data['form_name'] = $form->title();
-  $data['page_url'] = $submission->get_meta('url');
-  wp_remote_post('https://URL/api/hooks/website', [
-    'headers' => ['Content-Type' => 'application/json', 'X-Nova-Key' => 'VALEUR_DE_NOVA_WEBSITE_LEADS_KEY'],
-    'body' => wp_json_encode($data),
-    'timeout' => 8,
-  ]);
-});
-```
+1. Railway : variable `NOVA_WEBSITE_LEADS_KEY` = une longue valeur aléatoire (`openssl rand -hex 32`).
+2. WordPress › Extensions › Ajouter › Téléverser : `nova-plus-leads.zip` (le dossier ci-dessus compressé), puis Activer.
+3. Réglages › Nova+ Leads : adresse `https://URL/api/hooks/website`, la même clé, cocher « Transmettre », Enregistrer.
+4. « Envoyer un lead de test » : le lead arrive dans le CRM marqué « test » (exclu des statistiques). Sur le vrai formulaire, un nom commençant par « TEST NOVA » est aussi marqué « test ».
 
-Les noms de champs courants sont reconnus (`your-name`, `nom`, `telephone`, `your-email`, `code_postal`, `ville`, `message`, `utm_campaign`…) ; les autres sont gardés dans la fiche du lead. Pour WPForms ou Elementor, envoyer le même corps depuis leur crochet d'envoi (`wpforms_process_complete`, `elementor_pro/forms/new_record`), ou utiliser leur module webhook en ajoutant l'en-tête `X-Nova-Key`.
+Les champs sont reconnus par leur type (nom, e-mail, téléphone, zone de texte) puis par leur libellé (ville, code postal, adresse…) ; les autres sont gardés dans la fiche du lead. Les paramètres `utm_*`, `gclid` et `fbclid` de la page d'origine sont repris. Chez HSM, l'assistant « Demande de devis » (7 étapes) envoie dans le formulaire WPForms Contact un message récapitulatif : l'extension le redécoupe (profil, projet, résidence, travaux, professionnel, budget, code postal) et garde le texte libre du client comme besoin.
 
 ## Exploitation courante
 
