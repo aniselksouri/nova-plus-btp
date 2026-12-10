@@ -3146,6 +3146,12 @@ td select:disabled {
   gap: 10px;
 }
 
+.lot-title-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
 .lot-title-row button {
   min-height: 26px;
   padding: 0 8px;
