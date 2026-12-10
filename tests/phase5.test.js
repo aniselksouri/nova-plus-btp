@@ -204,6 +204,42 @@ test("contrat ST : signature à distance du ST, contre-signature du patron, anne
   assert.deepEqual(steps.map((step) => step.deducted), [0, 0, 100, 400]);
   assert.equal(steps[3].status === "blocked" && steps[3].blocked.some((reason) => /PV/.test(reason)), true);
   assert.equal((await admin.post(`/api/contracts/${plusContract.id}/completion`, { visitOn: day(0), file: FAKE_PDF })).status, 409, "le PV se fait sur le contrat initial");
+
+  // Sauvegarde : contrats ST, avenants (références en boucle), attributions, signatures, paiements inclus ;
+  // restauration réelle à l'identique.
+  const db = server.app.db;
+  const snapshot = async () => ({
+    contracts: await db.query("SELECT id, number, parent_contract_id, status FROM st_contracts ORDER BY number"),
+    assignments: await db.query("SELECT id, parent_contract_id, status FROM st_assignments ORDER BY id"),
+    counts: Object.fromEntries(await Promise.all(["payments", "signature_requests", "outbound_messages"].map(async (table) => [table, (await db.query(`SELECT count(*)::int AS n FROM ${table}`))[0].n]))),
+  });
+  const original = await snapshot();
+  assert.ok(original.contracts.some((row) => row.parent_contract_id), "des avenants référencent le contrat initial");
+  const backup = await server.app.backups.create({ kind: "manuel" });
+  const tested = await server.app.backups.restoreTest(backup.name);
+  assert.equal(tested.ok, true, JSON.stringify(tested));
+  for (const table of ["st_contracts", "st_assignments"]) assert.ok(tested.tables[table].expected >= 3 && tested.tables[table].ok, table);
+  await server.app.backups.restore(backup.name);
+  assert.deepEqual(await snapshot(), original);
+
+  // Une sauvegarde d'avant ces tables ne peut pas les vider.
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const zlib = require("node:zlib");
+  const old = server.app.backups.read(backup.name);
+  const addedTables = ["st_assignments", "st_contracts", "payments", "outbound_messages", "reminders", "signature_requests", "job_runs"];
+  for (const table of addedTables) {
+    delete old.tables[table];
+    delete old.counts[table];
+  }
+  const oldPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "nova-old-")), "nova-manuel-2026-01-01T00-00-00Z.json.gz");
+  fs.writeFileSync(oldPath, zlib.gzipSync(JSON.stringify(old)));
+  const oldTest = await server.app.backups.restoreTest(oldPath);
+  assert.equal(oldTest.ok, false);
+  assert.deepEqual(oldTest.missingTables.map((item) => item.table).filter((table) => ["st_assignments", "st_contracts"].includes(table)), ["st_assignments", "st_contracts"]);
+  await assert.rejects(server.app.backups.restore(oldPath), (error) => error.status === 409 && /trop ancienne/.test(error.message));
+  assert.deepEqual(await snapshot(), original, "rien n'a bougé");
 });
 
 test("relances automatiques : paiement client J+10 et documents ST, jamais deux fois", async (t) => {
