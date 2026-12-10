@@ -339,7 +339,10 @@ test("sources : leads, signatures et coût par lead de la campagne Meta (adminis
   }
   const { leads } = ok(await admin.get("/api/leads"));
   assert.equal(leads.length, 3);
-  const lead = ok(await admin.post(`/api/leads/${leads[0].id}/dossier`)).lead;
+  // Le commercial travaille le doublon (le plus récent, en tête de liste) : la vente revient au lead d'origine.
+  const duplicate = leads.find((l) => l.duplicateOf);
+  assert.ok(duplicate, "les leads m2 et m3 sont des doublons de m1");
+  const lead = ok(await admin.post(`/api/leads/${duplicate.id}/dossier`)).lead;
   const signed = await signedQuote(admin, { dossierId: lead.dossierId });
   assert.equal(signed.status, "signed");
   const period = new Date(leads[0].receivedAt).toISOString().slice(0, 7);
