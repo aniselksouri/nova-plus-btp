@@ -6,6 +6,11 @@
 // sur la facturation, le chargé de projet sur les chantiers, le patron sur le portefeuille.
 
 (() => {
+
+  // Appli installable : enregistre le service worker (page « pas de réseau », aucune donnée en cache).
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  }
   const ICONS = {
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     leads: '<path d="M4 5h16l-6 8v5l-4 2v-7z"/>',
@@ -29,6 +34,8 @@
     shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.9 7.5-9.5V6z"/>',
     logout: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    gantt: '<path d="M4 5v14.5h16.5"/><path d="M7.5 8h6M10 12h7M8.5 16h5"/>',
+    camera: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.3l1.6-2.2h5.2L16.2 7h2.3A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.8" r="3.4"/>',
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg>`;
 
@@ -51,7 +58,20 @@
       title: "Chantiers",
       items: [
         { label: "Chantiers", icon: "site", page: "/", hash: ["#chantiers"], roles: ALL },
+        // Nova Prod : avancement par lot et photos, depuis le téléphone.
+        { label: "Terrain", icon: "camera", page: "/terrain.html", hash: [""], grants: ["terrain.read"] },
+        { label: "Planning", icon: "gantt", page: "/planning.html", hash: [""], grants: ["terrain.read"] },
+        { label: "Calendrier", icon: "calendar", page: "/", hash: ["#calendrier"], roles: NOT_SALES },
+        { label: "Documents chantier", icon: "folder", page: "/", hash: ["#documents"], roles: NOT_SALES },
         { label: "Devis PDF (historique)", icon: "pdf", page: "/", hash: ["#import-pdf"], roles: NOT_SALES },
+      ],
+    },
+    {
+      // Commander relève du bureau ; le terrain (Nova Prod) ne fera que constater la livraison.
+      title: "Achats",
+      items: [
+        { label: "Suivi commande", icon: "truck", page: "/", hash: ["#commandes"], roles: NOT_SALES },
+        { label: "Fournisseurs", icon: "store", page: "/", hash: ["#fournisseurs"], roles: NOT_SALES },
       ],
     },
     {
@@ -74,16 +94,6 @@
       items: [{ label: "Ouvrages et prix", icon: "book", page: "/devis.html", hash: ["#bibliotheque", "#ouvrage/"], grants: ["library.read"] }],
     },
     {
-      title: "Production",
-      note: "Bientôt dans Nova Prod",
-      items: [
-        { label: "Calendrier", icon: "calendar", page: "/", hash: ["#calendrier"], roles: NOT_SALES },
-        { label: "Suivi commande", icon: "truck", page: "/", hash: ["#commandes"], roles: NOT_SALES },
-        { label: "Documents chantier", icon: "folder", page: "/", hash: ["#documents"], roles: NOT_SALES },
-        { label: "Fournisseurs", icon: "store", page: "/", hash: ["#fournisseurs"], roles: NOT_SALES },
-      ],
-    },
-    {
       title: "Réglages",
       items: [
         { label: "Exceptions de marge", icon: "alert", page: "/devis.html", hash: ["#exceptions"], grants: ["quotes.exceptions_report"], badge: { url: "/api/reports/margin-approvals", key: "approvals", grant: "quotes.margin_approve", title: "à valider : marges et attributions de lots" } },
@@ -100,7 +110,7 @@
     direction_commerciale: "/devis.html#pipeline",
     secretariat: "/devis.html#paiements",
     comptabilite: "/devis.html#paiements",
-    conducteur_travaux: "/#chantiers",
+    conducteur_travaux: "/terrain.html",
     admin: "/#accueil",
   };
 

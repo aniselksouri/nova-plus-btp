@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101116" />
+    <title>Pas de réseau · Nova+</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px 24px; background: #101116; color: #f4f5f8; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      main { width: 100%; max-width: 380px; }
+      img { width: 56px; height: 56px; border-radius: 14px; }
+      h1 { margin: 22px 0 10px; font-size: 34px; font-weight: 800; line-height: 0.95; letter-spacing: -0.04em; }
+      p { margin: 0 0 26px; color: #a9adb9; }
+      button { width: 100%; min-height: 52px; border: 0; border-radius: 14px; background: #5347ce; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+      button:active { transform: scale(0.98); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="/icons/icon-192.png" alt="" />
+      <h1>Pas de réseau<br />pour l'instant</h1>
+      <p>Nova+ a besoin d'une connexion pour afficher vos chantiers à jour. Rien n'est perdu&nbsp;: réessayez dès que le réseau revient.</p>
+      <button type="button" onclick="location.reload()">Réessayer</button>
+    </main>
+  </body>
+</html>

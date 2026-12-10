@@ -370,3 +370,22 @@ test("retour arrière puis nouvelle bascule : state.json modifié par l'ancienne
   assert.equal(refused.reason, "mass_delete");
   assert.equal((await stateStore.get()).version, 2);
 });
+
+test("sauvegarde : chaque table du schéma est sauvegardée, ou exclue avec sa raison", async (t) => {
+  const { TABLES, NOT_BACKED_UP, SEQUENCES } = require("../lib/backup");
+  const server = await startTestServer();
+  t.after(() => server.close());
+  const db = server.app.db;
+  const existing = (await db.query(
+    "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY 1",
+  )).map((row) => row.table_name);
+  const forgotten = existing.filter((table) => !TABLES.includes(table) && !(table in NOT_BACKED_UP));
+  assert.deepEqual(forgotten, [], "table ni sauvegardée ni exclue : l'ajouter à TABLES (dans l'ordre des clés étrangères)");
+  assert.deepEqual(TABLES.filter((table) => !existing.includes(table)), [], "table sauvegardée absente du schéma");
+  assert.equal(new Set(TABLES).size, TABLES.length, "table en double");
+  // Numérotation automatique : recalée après restauration, sinon la prochaine ligne entrerait en conflit.
+  const serials = (await db.query(
+    "SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = current_schema() AND column_default LIKE 'nextval(%' ORDER BY 1",
+  )).map((row) => row.table_name).filter((table) => TABLES.includes(table));
+  assert.deepEqual(serials.filter((table) => !(table in SEQUENCES)), [], "numérotation automatique non recalée à la restauration");
+});

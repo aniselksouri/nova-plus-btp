@@ -1,6 +1,11 @@
 "use strict";
 
 (() => {
+  // Appli installable dès la page de connexion (Android propose « Installer l'application »).
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  }
+
   const forms = {
     credentials: document.querySelector("#credentialsForm"),
     enroll: document.querySelector("#enrollForm"),

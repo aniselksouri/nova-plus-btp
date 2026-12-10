@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101116" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Nova+" />
+    <title>Planning · Nova+</title>
+    <link rel="stylesheet" href="/nav.css" />
+    <link rel="stylesheet" href="/terrain.css" />
+    <link rel="stylesheet" href="/planning.css" />
+    <script src="/nav.js"></script>
+  </head>
+  <body>
+    <main id="planning" class="tr-app pl-app" aria-live="polite">
+      <p class="tr-loading">Chargement du planning…</p>
+    </main>
+    <div id="trToast" class="tr-toast" role="status" aria-live="polite"></div>
+    <script src="/planning.js"></script>
+  </body>
+</html>

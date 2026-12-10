@@ -3352,3 +3352,8 @@ td select:disabled {
 .st-budget { display: block; grid-column: 1 / -1; padding: 6px 8px; border-radius: 9px; background: #f6f7fb; font-size: 12px; font-weight: 650; line-height: 1.35; }
 .st-budget.ok { color: #12805c; }
 .st-budget.over { color: #c2410c; }
+
+/* Nova Prod : l'avancement des lots se saisit sur le terrain (photo à l'appui) ; le bureau le lit. */
+.progress-control input[type="range"]:disabled { cursor: default; opacity: 0.85; }
+.progress-terrain-link { display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 650; color: #5347ce; text-decoration: none; }
+.progress-terrain-link:hover { text-decoration: underline; }

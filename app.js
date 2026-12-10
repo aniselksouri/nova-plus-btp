@@ -962,7 +962,8 @@ function renderLots() {
             <strong data-row-field="progress">${progress}%</strong>
             <span data-row-field="progressStatus">${progressInfo.label}</span>
           </div>
-          <input type="range" min="0" max="100" step="5" value="${progress}" data-lot-id="${lot.id}" data-lot-field="progress" aria-label="Avancement ${lot.name}" />
+          <input type="range" min="0" max="100" step="5" value="${progress}" data-lot-id="${lot.id}" data-lot-field="progress" aria-label="Avancement ${lot.name}" disabled title="L'avancement se met à jour sur le terrain, photo à l'appui." />
+          <a class="progress-terrain-link" href="/terrain.html#chantier/${encodeURIComponent(project.id)}">Mettre à jour sur le terrain</a>
         </div>
       </td>
       <td class="number">${money(lot.sale)}</td>
