@@ -2,7 +2,8 @@
 
 // Nova Prod — le chantier sur le terrain (téléphone d'abord).
 // « Mes chantiers » → fiche chantier : Avancement (paliers de 25 %, photo obligatoire), Planning des lots
-// et des ST (dates, confirmation, décalage de la suite, alertes), Photos, Documents.
+// et des ST (dates, confirmation, décalage de la suite, alertes), Visites (compte rendu PDF, photos
+// annotées), Photos, Documents.
 // L'interface est construite avec textContent (jamais de HTML venu des données).
 
 (() => {
@@ -216,11 +217,12 @@
     const tabs = [
       ["avancement", "Avancement", 0],
       ["planning", "Planning", 0],
+      ["visites", "Visites", d.visits],
       ["photos", "Photos", d.photos.length],
       ["documents", "Docs", d.documents.length],
     ];
     const base = `#chantier/${encodeURIComponent(d.project.id)}`;
-    const content = { avancement: lotsView, planning: planningView, photos: photosView, documents: documentsView }[tab] || lotsView;
+    const content = { avancement: lotsView, planning: planningView, visites: visitsView, photos: photosView, documents: documentsView }[tab] || lotsView;
     fill(root,
       h("header", { class: "tr-head" }, [
         h("a", { class: "tr-back", href: "#", "aria-label": "Retour à mes chantiers" }, "‹ Chantiers"),
@@ -238,7 +240,8 @@
       h("nav", { class: "tr-tabs", "aria-label": "Rubriques du chantier" }, tabs.map(([key, label, count]) =>
         h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { text: String(count) }) : null]))),
       h("section", { class: "tr-content" }, content(d)),
-      d.canWrite && tab !== "planning" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
+      d.canWrite && tab === "visites" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Commencer une visite", onclick: newVisit }, [h("span", { "aria-hidden": "true", text: "+" }), "Visite"]) : null,
+      d.canWrite && !["planning", "visites"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
     );
   }
 
@@ -564,6 +567,410 @@
     });
   }
 
+  // ---------- Visites : compte rendu (socle Archireport) ----------
+  const LEVELS = [["info", "Constat"], ["todo", "À faire"], ["urgent", "Urgent"]];
+  const levelLabel = (level) => (LEVELS.find(([key]) => key === level) || LEVELS[0])[1];
+  const visitTitle = (v) => `Visite du ${dateFr(`${v.visitedOn}T12:00:00`)}`;
+  const visitsBase = () => `#chantier/${encodeURIComponent(current.project.id)}/visites`;
+
+  function visitsView(d) {
+    const box = h("div", { class: "tr-visits" }, h("p", { class: "tr-loading", text: "Chargement des visites…" }));
+    api(`/api/terrain/chantiers/${encodeURIComponent(d.project.id)}/visites`).then(({ visits }) => {
+      if (!visits.length) {
+        return fill(box, h("div", { class: "tr-empty-block" }, [
+          h("strong", { text: "Aucune visite pour l'instant" }),
+          h("p", { text: d.canWrite ? "Touchez « Visite » pour relever vos observations lot par lot, photos annotées à l'appui. Le compte rendu PDF part ensuite au client et aux ST." : "Les comptes rendus de visite apparaîtront ici." }),
+        ]));
+      }
+      fill(box, h("ol", { class: "tr-visit-list" }, visits.map((v) => h("li", {}, h("a", { class: "tr-card", href: `${visitsBase()}/${v.id}` }, [
+        h("div", { class: "tr-card-top" }, [
+          h("div", { class: "tr-card-names" }, [h("strong", { text: visitTitle(v) }), h("span", { text: [v.by, v.attendees && `Présents : ${v.attendees}`].filter(Boolean).join(" · ") })]),
+          h("span", { class: `tr-chip ${v.status === "closed" ? "live" : ""}`, text: v.status === "closed" ? "PDF prêt" : "Brouillon" }),
+        ]),
+        h("div", { class: "tr-card-meta" }, [h("span", { text: `${v.observations} observation${v.observations > 1 ? "s" : ""}` }), v.summary ? h("span", { class: "tr-clip", text: v.summary }) : null]),
+      ])))));
+    }).catch((failure) => fill(box, h("p", { class: "tr-empty", text: failure.message })));
+    return box;
+  }
+
+  async function newVisit() {
+    try {
+      const visit = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites`, { method: "POST", body: {} });
+      location.hash = `${visitsBase()}/${visit.id}`;
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  let visitData = null;
+
+  async function renderVisit(projectId, visitId) {
+    fill(root, h("p", { class: "tr-loading", text: "Chargement de la visite…" }));
+    // Fiche rechargée à chaque fois : la galerie doit contenir les dernières photos.
+    [current, visitData] = await Promise.all([
+      api(`/api/terrain/chantiers/${encodeURIComponent(projectId)}`),
+      api(`/api/terrain/chantiers/${encodeURIComponent(projectId)}/visites/${encodeURIComponent(visitId)}`),
+    ]);
+    drawVisit();
+  }
+
+  const visitUrl = (suffix = "") => `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites/${visitData.visit.id}${suffix}`;
+
+  function drawVisit() {
+    const { visit, items, canWrite } = visitData;
+    const draft = visit.status === "draft";
+    const editable = draft && canWrite;
+    document.title = `${visitTitle(visit)} · ${current.project.name}`;
+    const save = async (patch) => {
+      try {
+        visitData.visit = await api(visitUrl(), { method: "PATCH", body: patch });
+        toast("Enregistré.");
+      } catch (failure) {
+        toast(failure.message, "error");
+      }
+    };
+    const date = h("input", { type: "date", value: visit.visitedOn, disabled: !editable, onchange: (event) => event.target.value && save({ visitedOn: event.target.value }).then(drawVisit) });
+    const attendees = h("input", { type: "text", maxlength: 300, value: visit.attendees, placeholder: "Client, ST présents…", disabled: !editable, onchange: (event) => save({ attendees: event.target.value }) });
+    const summary = h("textarea", { rows: 3, maxlength: 4000, placeholder: "Synthèse : ce qui avance, ce qui bloque, la suite.", disabled: !editable, onchange: (event) => save({ summary: event.target.value }) });
+    summary.value = visit.summary;
+
+    // Observations regroupées par lot, dans l'ordre du chantier ; « Général » à la fin.
+    const order = new Map(current.lots.map((lot, index) => [lot.id, index]));
+    const groups = new Map();
+    for (const item of items) {
+      const key = item.lotId || "";
+      if (!groups.has(key)) groups.set(key, { title: item.lotName || "Général", rank: item.lotId ? order.get(item.lotId) ?? 998 : 999, items: [] });
+      groups.get(key).items.push(item);
+    }
+    let number = 0;
+    const observations = [...groups.values()].sort((a, b) => a.rank - b.rank).map((group) => h("section", { class: "tr-obs-group" }, [
+      h("h2", { class: "tr-section-title", text: group.title }),
+      h("ol", { class: "tr-obs-list" }, group.items.map((item) => {
+        number += 1;
+        return h("li", { class: `tr-obs ${item.level}` }, [
+          item.photoUrl
+            ? h("button", { type: "button", class: "tr-obs-photo", style: { backgroundImage: `url("${item.photoUrl}")` }, "aria-label": "Voir la photo", onclick: () => viewer({ url: item.photoUrl, caption: item.observation, lotName: item.lotName, at: item.at }) }, item.annotated ? h("span", { class: "tr-tile-tag", text: "Annotée" }) : null)
+            : null,
+          h("div", { class: "tr-obs-body" }, [
+            h("p", { class: "tr-obs-meta" }, [h("strong", { text: `N° ${number}` }), h("span", { class: `tr-level ${item.level}`, text: levelLabel(item.level) })]),
+            h("p", { class: "tr-obs-text", text: item.observation }),
+            editable ? h("button", { type: "button", class: "tr-link", text: "Retirer", onclick: () => removeObservation(item) }) : null,
+          ]),
+        ]);
+      })),
+    ]));
+
+    fill(root,
+      h("header", { class: "tr-head" }, [
+        h("a", { class: "tr-back", href: visitsBase() }, `‹ ${current.project.name}`),
+        h("div", { class: "tr-head-main" }, [
+          h("div", { class: "tr-head-names" }, [
+            h("h1", { class: "tr-title small", text: visitTitle(visit) }),
+            h("p", { class: "tr-hero-sub", text: draft ? `${items.length} observation${items.length > 1 ? "s" : ""}${visit.by ? ` · ${visit.by}` : ""}` : `Clôturée le ${dateFr(visit.closedAt, true)}${visit.closedBy ? ` par ${visit.closedBy}` : ""}` }),
+          ]),
+          h("span", { class: `tr-chip ${draft ? "" : "live"}`, text: draft ? "Brouillon" : "PDF prêt" }),
+        ]),
+      ]),
+      !draft ? closedBlock() : null,
+      editable ? h("section", { class: "tr-visit-form" }, [
+        h("label", { class: "tr-field" }, [h("span", { text: "Date de la visite" }), date]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Présents" }), attendees]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Synthèse" }), summary]),
+      ]) : visit.attendees || visit.summary ? h("section", { class: "tr-visit-form readonly" }, [
+        visit.attendees ? h("div", { class: "tr-field" }, [h("span", { text: "Présents" }), h("p", { text: visit.attendees })]) : null,
+        visit.summary ? h("div", { class: "tr-field" }, [h("span", { text: "Synthèse" }), h("p", { text: visit.summary })]) : null,
+      ]) : null,
+      items.length ? observations : h("div", { class: "tr-empty-block" }, [
+        h("strong", { text: "Aucune observation" }),
+        h("p", { text: editable ? "Touchez « Observation » : choisissez le lot, décrivez, ajoutez la photo et annotez-la." : "Aucune observation relevée." }),
+      ]),
+      editable ? h("div", { class: "tr-visit-close" }, [
+        h("button", { type: "button", class: "tr-btn primary wide", text: "Clôturer et créer le PDF", onclick: closeSheet }),
+        h("p", { class: "tr-field-hint", text: "Le compte rendu est alors figé : plus d'ajout ni de modification." }),
+      ]) : null,
+      editable ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une observation", onclick: observationSheet }, [h("span", { "aria-hidden": "true", text: "+" }), "Observation"]) : null,
+    );
+  }
+
+  function closedBlock() {
+    const { visit, sends, canWrite, emailReady } = visitData;
+    return h("section", { class: "tr-notice tr-visit-done" }, [
+      h("strong", { text: "Compte rendu prêt" }),
+      h("div", { class: "tr-plan-actions" }, [
+        h("a", { class: "tr-btn ghost", href: visit.pdfUrl, target: "_blank", rel: "noopener", text: "Ouvrir le PDF" }),
+        canWrite ? h("button", { type: "button", class: "tr-btn primary", text: "Envoyer par e-mail", onclick: sendSheet, disabled: !emailReady }) : null,
+      ]),
+      canWrite && !emailReady ? h("p", { class: "warn", text: "Envoi par e-mail pas encore activé (clé Brevo) : ouvrez le PDF et partagez-le depuis le téléphone." }) : null,
+      sends.length ? h("ul", { class: "tr-sends" }, sends.map((send) => h("li", { class: send.status === "failed" ? "warn" : "" }, `${send.recipientName || send.recipient} · ${{ sent: "envoyé", simulated: "simulé (test)", failed: "échec" }[send.status] || send.status} · ${dateFr(send.createdAt, true)}`))) : null,
+    ]);
+  }
+
+  async function removeObservation(item) {
+    if (!window.confirm("Retirer cette observation du compte rendu ? Elle reste gardée dans l'historique.")) return;
+    try {
+      await api(visitUrl(`/observations/${item.id}/retirer`), { method: "POST", body: {} });
+      await renderVisit(current.project.id, visitData.visit.id);
+      toast("Observation retirée.");
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  function closeSheet() {
+    const count = visitData.items.length;
+    sheet({
+      title: "Clôturer la visite",
+      intro: `${count} observation${count > 1 ? "s" : ""}. Le PDF est créé et la visite est figée : plus d'ajout ni de modification. Vous pourrez ensuite l'envoyer au client et aux ST.`,
+      body: [],
+      submitLabel: "Créer le PDF",
+      onSubmit: async () => {
+        await api(visitUrl("/cloture"), { method: "POST", body: {} });
+        toast("Compte rendu créé.");
+        await renderVisit(current.project.id, visitData.visit.id);
+      },
+    });
+  }
+
+  function sendSheet() {
+    const rows = visitData.recipients.map((recipient) => ({ recipient, box: h("input", { type: "checkbox", checked: true }) }));
+    const extra = h("input", { type: "email", placeholder: "autre@adresse.fr", autocomplete: "email" });
+    sheet({
+      title: "Envoyer le compte rendu",
+      intro: "Le PDF part en pièce jointe, avec un message court.",
+      body: [
+        rows.length ? rows.map(({ recipient, box }) => h("label", { class: "tr-check" }, [box, h("span", {}, [h("strong", { text: recipient.name || recipient.email }), ` · ${recipient.role}`, h("br"), h("small", { text: recipient.email })])]))
+          : h("p", { class: "tr-field-hint", text: "Aucune adresse connue pour le client ni les ST de ces lots : saisissez-en une." }),
+        h("label", { class: "tr-field" }, [h("span", { text: "Autre destinataire" }), extra]),
+      ],
+      submitLabel: "Envoyer",
+      onSubmit: async () => {
+        const recipients = rows.filter(({ box }) => box.checked).map(({ recipient }) => ({ email: recipient.email, name: recipient.name }));
+        if (extra.value.trim()) recipients.push({ email: extra.value.trim() });
+        if (!recipients.length) throw new Error("Choisissez au moins un destinataire.");
+        const { results } = await api(visitUrl("/envoi"), { method: "POST", body: { recipients } });
+        const failed = results.filter((result) => !result.ok);
+        toast(failed.length ? `${failed.length} envoi(s) en échec : ${failed.map((result) => result.email).join(", ")}` : `Compte rendu envoyé à ${results.length} destinataire${results.length > 1 ? "s" : ""}.`, failed.length ? "error" : "ok");
+        await renderVisit(current.project.id, visitData.visit.id);
+      },
+    });
+  }
+
+  // Ajout d'une observation : lot, niveau, texte, photo (nouvelle ou de la galerie) annotable.
+  function observationSheet() {
+    let chosen = null; // { source: "new", photo } | { source: "gallery", id, url }
+    let annotated = null; // { dataUrl, annotations }
+    const lot = h("select", {}, [h("option", { value: "", text: "Tout le chantier" }), ...current.lots.map((item) => h("option", { value: item.id, text: item.subcontractor ? `${item.name} · ${item.subcontractor}` : item.name }))]);
+    let level = "info";
+    const seg = h("div", { class: "tr-seg", role: "radiogroup", "aria-label": "Niveau" }, LEVELS.map(([key, label]) => h("button", {
+      type: "button", role: "radio", class: `tr-level ${key}`, "aria-checked": String(key === level), text: label,
+      onclick: (event) => { level = key; seg.querySelectorAll("button").forEach((button) => button.setAttribute("aria-checked", String(button === event.currentTarget))); },
+    })));
+    const observation = h("textarea", { rows: 3, maxlength: 2000, required: true, placeholder: "Ce que vous constatez, ce qu'il faut faire…" });
+    const preview = h("div", { class: "tr-obs-preview" });
+    const drawPreview = () => {
+      const url = annotated?.dataUrl || (chosen?.source === "new" ? chosen.photo.dataUrl : chosen?.url);
+      fill(preview, url ? [
+        h("span", { class: "tr-obs-preview-img", style: { backgroundImage: `url("${url}")` }, "aria-hidden": "true" }),
+        h("span", { class: "tr-obs-preview-actions" }, [
+          h("button", { type: "button", class: "tr-btn primary", text: annotated ? "Refaire l'annotation" : "Annoter", onclick: () => annotate(chosen?.source === "new" ? chosen.photo.dataUrl : chosen.url, (result) => ((annotated = result), drawPreview())) }),
+          h("button", { type: "button", class: "tr-btn ghost", text: "Changer", onclick: () => ((chosen = null), (annotated = null), drawPreview()) }),
+        ]),
+      ] : [
+        h("label", { class: "tr-btn ghost" }, [h("input", { type: "file", accept: "image/*", capture: "environment", class: "tr-visually-hidden", onchange: async (event) => {
+          try {
+            chosen = { source: "new", photo: await readPhoto(event.target.files[0]) };
+            annotated = null;
+            drawPreview();
+          } catch (failure) {
+            toast(failure.message, "error");
+          }
+        } }), "Prendre une photo"]),
+        gallery.length ? h("button", { type: "button", class: "tr-btn ghost", text: `Galerie (${gallery.length})`, onclick: () => pickGallery((photo) => ((chosen = { source: "gallery", id: photo.id, url: photo.url }), (annotated = null), drawPreview())) }) : null,
+      ]);
+    };
+    const gallery = current.photos.filter((photo) => !photo.internal);
+    drawPreview();
+    sheet({
+      title: "Nouvelle observation",
+      intro: visitTitle(visitData.visit),
+      body: [
+        h("label", { class: "tr-field" }, [h("span", { text: "Lot concerné" }), lot]),
+        h("div", { class: "tr-field" }, [h("span", { text: "Niveau" }), seg]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Observation" }), observation]),
+        h("div", { class: "tr-field" }, [h("span", { text: "Photo (facultative)" }), preview]),
+      ],
+      submitLabel: "Ajouter",
+      onSubmit: async () => {
+        if (!observation.value.trim()) throw new Error("Décrivez l'observation.");
+        await api(visitUrl("/observations"), {
+          method: "POST",
+          body: {
+            lotId: lot.value || null, level, observation: observation.value,
+            ...(chosen?.source === "new" ? { photo: chosen.photo } : {}),
+            ...(chosen?.source === "gallery" ? { photoId: chosen.id } : {}),
+            ...(annotated ? { annotated: { name: "annotation.jpg", type: "image/jpeg", dataUrl: annotated.dataUrl }, annotations: annotated.annotations } : {}),
+          },
+        });
+        toast("Observation ajoutée.");
+        await renderVisit(current.project.id, visitData.visit.id);
+      },
+    });
+  }
+
+  function pickGallery(onPick) {
+    const close = () => (box.remove(), document.removeEventListener("keydown", onKey));
+    const onKey = (event) => event.key === "Escape" && close();
+    const box = h("div", { class: "tr-viewer tr-picker", role: "dialog", "aria-modal": "true", "aria-label": "Choisir une photo" }, [
+      h("div", { class: "tr-picker-bar" }, [h("strong", { text: "Choisir une photo" }), h("button", { type: "button", class: "tr-btn ghost", text: "Fermer", onclick: close })]),
+      h("div", { class: "tr-grid" }, current.photos.filter((photo) => !photo.internal).map((photo) => h("button", {
+        type: "button", class: "tr-tile", style: { backgroundImage: `url("${photo.url}")` }, "aria-label": [photo.lotName, photo.caption, dateFr(photo.at, true)].filter(Boolean).join(" · ") || "Photo",
+        onclick: () => (close(), onPick(photo)),
+      }))),
+    ]);
+    document.body.append(box);
+    document.addEventListener("keydown", onKey);
+  }
+
+  // ---------- Annotation (flèche, cercle, texte) ----------
+  // Les formes sont gardées en coordonnées 0 à 1 ; l'image aplatie (JPEG) est envoyée à part :
+  // la photo d'origine n'est jamais modifiée.
+  const COLORS = [["#ff3b30", "Rouge"], ["#ffcc00", "Jaune"], ["#ffffff", "Blanc"]];
+  function annotate(source, onDone) {
+    const image = new Image();
+    image.onload = () => openEditor(image, onDone);
+    image.onerror = () => toast("Photo illisible pour l'annotation.", "error");
+    image.src = source;
+  }
+
+  function openEditor(image, onDone) {
+    const scale = Math.min(1, MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = h("canvas", { class: "tr-annot-canvas", width: Math.round(image.naturalWidth * scale), height: Math.round(image.naturalHeight * scale), "aria-label": "Photo à annoter" });
+    const ctx = canvas.getContext("2d");
+    const shapes = [];
+    let tool = "arrow";
+    let color = COLORS[0][0];
+    let draft = null;
+    const W = canvas.width;
+    const H = canvas.height;
+    const line = Math.max(5, Math.round(Math.max(W, H) / 110));
+
+    function drawShape(shape) {
+      const [x1, y1, x2, y2] = [shape.x1 * W, shape.y1 * H, shape.x2 * W, shape.y2 * H];
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      if (shape.type === "text") {
+        const size = Math.round(Math.max(W, H) / 16);
+        ctx.font = `800 ${size}px -apple-system, "Segoe UI", sans-serif`;
+        const width = ctx.measureText(shape.text).width;
+        const pad = size * 0.3;
+        ctx.fillStyle = "rgba(16, 17, 22, 0.78)";
+        ctx.beginPath();
+        ctx.roundRect(x1 - pad, y1 - size * 0.95 - pad * 0.5, width + pad * 2, size * 1.2 + pad, size * 0.25);
+        ctx.fill();
+        ctx.fillStyle = shape.color;
+        ctx.fillText(shape.text, x1, y1);
+      } else {
+        // Liseré sombre sous le trait : lisible sur fond clair comme sur fond sombre.
+        for (const [stroke, width] of [["rgba(0,0,0,0.45)", line + 4], [shape.color, line]]) {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          if (shape.type === "circle") {
+            ctx.ellipse((x1 + x2) / 2, (y1 + y2) / 2, Math.max(4, Math.abs(x2 - x1) / 2), Math.max(4, Math.abs(y2 - y1) / 2), 0, 0, Math.PI * 2);
+          } else {
+            const angle = Math.atan2(y2 - y1, x2 - x1);
+            const head = line * 4.2;
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.moveTo(x2 - head * Math.cos(angle - 0.45), y2 - head * Math.sin(angle - 0.45));
+            ctx.lineTo(x2, y2);
+            ctx.lineTo(x2 - head * Math.cos(angle + 0.45), y2 - head * Math.sin(angle + 0.45));
+          }
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    function redraw() {
+      ctx.drawImage(image, 0, 0, W, H);
+      shapes.forEach(drawShape);
+      if (draft) drawShape(draft);
+      undo.disabled = !shapes.length;
+    }
+    const point = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      return [Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))];
+    };
+    canvas.addEventListener("pointerdown", (event) => {
+      const [x, y] = point(event);
+      if (tool === "text") return askText(x, y);
+      canvas.setPointerCapture(event.pointerId);
+      draft = { type: tool, color, x1: x, y1: y, x2: x, y2: y };
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!draft) return;
+      [draft.x2, draft.y2] = point(event);
+      redraw();
+    });
+    const finish = () => {
+      if (!draft) return;
+      if (Math.hypot((draft.x2 - draft.x1) * W, (draft.y2 - draft.y1) * H) > line * 3) shapes.push(draft);
+      draft = null;
+      redraw();
+    };
+    canvas.addEventListener("pointerup", finish);
+    canvas.addEventListener("pointercancel", () => ((draft = null), redraw()));
+
+    const textInput = h("input", { type: "text", maxlength: 120, placeholder: "Texte à poser sur la photo" });
+    const textBar = h("form", { class: "tr-annot-text", hidden: true }, [textInput, h("button", { type: "submit", class: "tr-btn primary", text: "Poser" })]);
+    let textAt = null;
+    function askText(x, y) {
+      textAt = [x, y];
+      textBar.hidden = false;
+      textInput.value = "";
+      textInput.focus();
+    }
+    textBar.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (textInput.value.trim() && textAt) shapes.push({ type: "text", color, text: textInput.value.trim(), x1: textAt[0], y1: textAt[1], x2: textAt[0], y2: textAt[1] });
+      textBar.hidden = true;
+      textAt = null;
+      redraw();
+    });
+
+    const toolButtons = [["arrow", "Flèche"], ["circle", "Cercle"], ["text", "Texte"]].map(([key, label]) => h("button", {
+      type: "button", class: "tr-annot-tool", "aria-pressed": String(key === tool), text: label,
+      onclick: (event) => { tool = key; toolButtons.forEach((button) => button.setAttribute("aria-pressed", String(button === event.currentTarget))); textBar.hidden = true; },
+    }));
+    const colorButtons = COLORS.map(([value, label]) => h("button", {
+      type: "button", class: "tr-annot-color", style: { "--c": value }, "aria-label": label, "aria-pressed": String(value === color),
+      onclick: (event) => { color = value; colorButtons.forEach((button) => button.setAttribute("aria-pressed", String(button === event.currentTarget))); },
+    }));
+    const undo = h("button", { type: "button", class: "tr-annot-tool", text: "Défaire", onclick: () => (shapes.pop(), redraw()) });
+    const close = () => (box.remove(), document.removeEventListener("keydown", onKey));
+    const onKey = (event) => event.key === "Escape" && !document.activeElement?.closest?.(".tr-annot-text") && close();
+    const box = h("div", { class: "tr-annot", role: "dialog", "aria-modal": "true", "aria-label": "Annoter la photo" }, [
+      h("div", { class: "tr-annot-bar" }, [
+        h("button", { type: "button", class: "tr-btn ghost", text: "Annuler", onclick: close }),
+        h("strong", { text: "Annoter" }),
+        h("button", { type: "button", class: "tr-btn primary", text: "Valider", onclick: () => {
+          if (!shapes.length) return toast("Dessinez au moins une flèche, un cercle ou un texte.", "error");
+          redraw();
+          onDone({ dataUrl: canvas.toDataURL("image/jpeg", 0.86), annotations: shapes.map((shape) => ({ ...shape })) });
+          close();
+        } }),
+      ]),
+      h("div", { class: "tr-annot-stage" }, canvas),
+      textBar,
+      h("div", { class: "tr-annot-tools" }, [h("div", { class: "tr-annot-group" }, toolButtons), h("div", { class: "tr-annot-group" }, colorButtons), undo]),
+      h("p", { class: "tr-annot-hint", text: "Glissez pour tracer une flèche ou un cercle · touchez pour poser un texte" }),
+    ]);
+    document.body.append(box);
+    document.addEventListener("keydown", onKey);
+    redraw();
+  }
+
   // Visionneuse plein écran.
   function viewer(photo) {
     const close = () => (box.remove(), document.removeEventListener("keydown", onKey));
@@ -584,9 +991,11 @@
 
   // ---------- Routage ----------
   async function route() {
-    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|photos|documents))?$/);
+    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|visites|photos|documents))?$/);
+    const visit = location.hash.match(/^#chantier\/([^/]+)\/visites\/(\d+)$/);
     try {
-      if (match) await renderDetail(decodeURIComponent(match[1]), match[2] || "avancement");
+      if (visit) await renderVisit(decodeURIComponent(visit[1]), visit[2]);
+      else if (match) await renderDetail(decodeURIComponent(match[1]), match[2] || "avancement");
       else await renderList();
       window.scrollTo({ top: 0 });
     } catch (failure) {

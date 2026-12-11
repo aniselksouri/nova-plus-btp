@@ -97,8 +97,8 @@ Sources : cahier Nova Prod d'Otar (30/09/2026) et cahier Nova+ (§ 7, § 11).
 - Fiche chantier mobile en 5 onglets.
 - Planning (dates par lot, Gantt, vue par ST, chevauchement, « décaler la suite »).
 - Avancement par paliers avec photo → Paiements.
-- Galerie photo avec annotation (flèche, texte).
-- **Compte rendu de visite** (socle Archireport) : observations attribuées aux lots et aux ST, PDF envoyé au client et aux ST.
+- Galerie photo avec annotation (flèche, cercle, texte). ✅ (11/12/2026, dans les visites : la photo d'origine n'est jamais retouchée, la version annotée est un fichier à part)
+- **Compte rendu de visite** (socle Archireport) : observations attribuées aux lots et aux ST, PDF envoyé au client et aux ST. ✅ (11/12/2026 : onglet « Visites », niveaux Constat / À faire / Urgent, clôture = PDF figé, envoi Brevo au client (adresse du dossier du devis) et aux ST des lots observés ; observation retirée d'un brouillon = marquée, jamais effacée ; migration 016, tables site_visits et site_visit_items dans la sauvegarde)
 - Fil de messages.
 - Liens ST et client.
 

@@ -247,3 +247,63 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .tr-card, .tr-step, .tr-sheet, .tr-overlay, .tr-toast { transition: none; }
 }
+
+/* ---------- Visites : compte rendu ---------- */
+.tr-tabs a { flex: 1 0 auto; padding: 0 8px; }
+.tr-visits, .tr-visit-list { display: grid; gap: 12px; }
+.tr-visit-list { margin: 0; padding: 0; list-style: none; }
+.tr-clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.tr-visit-form { display: grid; gap: 12px; margin: 16px 0 6px; padding: 16px; border: 1px solid var(--tr-line); border-radius: var(--tr-radius); background: var(--tr-card); }
+.tr-visit-form.readonly p { margin: 4px 0 0; font-weight: 450; color: var(--tr-ink); font-size: 15px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+.tr-visit-done { margin-top: 14px; padding-right: 16px; }
+.tr-visit-done .tr-plan-actions { margin-top: 12px; }
+.tr-visit-done .tr-btn.ghost { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.tr-visit-done .tr-btn:disabled { opacity: 0.45; }
+.tr-sends li { color: #c9ccd6; font-size: 13px; }
+.tr-sends li.warn { color: #ffd27a; }
+.tr-obs-group { margin-top: 18px; }
+.tr-obs-list { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
+.tr-obs { display: flex; gap: 12px; padding: 12px; border: 1px solid var(--tr-line); border-left: 4px solid #c3c7d1; border-radius: 16px; background: var(--tr-card); }
+.tr-obs.todo { border-left-color: #e0a200; }
+.tr-obs.urgent { border-left-color: #d92d36; }
+.tr-obs-photo { position: relative; flex: 0 0 96px; height: 96px; border: 0; border-radius: 12px; background: #dfe2ea center / cover no-repeat; cursor: zoom-in; }
+.tr-obs-body { min-width: 0; flex: 1; }
+.tr-obs-meta { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; }
+.tr-obs-text { margin: 6px 0 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.tr-level { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; background: #eef0f4; color: #4a4f5c; font-size: 12px; font-weight: 760; }
+.tr-level.todo { background: #fff3d6; color: #8a5a00; }
+.tr-level.urgent { background: #fde4e5; color: #b4232b; }
+.tr-link { margin-top: 8px; padding: 6px 0; border: 0; background: none; color: var(--tr-muted); font-size: 13px; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.tr-visit-close { margin: 26px 0 0; text-align: center; }
+.tr-btn.wide { width: 100%; }
+.tr-seg { display: flex; gap: 6px; }
+.tr-seg button { flex: 1; min-height: 46px; border: 2px solid transparent; border-radius: 13px; font-size: 14px; cursor: pointer; }
+.tr-seg button[aria-checked="true"] { border-color: currentColor; }
+.tr-obs-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.tr-obs-preview > .tr-btn { flex: 1 1 140px; }
+.tr-obs-preview-img { flex: 0 0 112px; height: 112px; border-radius: 14px; background: #dfe2ea center / cover no-repeat; }
+.tr-obs-preview-actions { display: grid; gap: 8px; flex: 1 1 140px; }
+.tr-obs-preview-actions .tr-btn { min-height: 46px; }
+
+.tr-picker { display: block; overflow-y: auto; padding: 0 0 24px; background: var(--tr-bg); }
+.tr-picker-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: var(--tr-card); border-bottom: 1px solid var(--tr-line); color: var(--tr-ink); }
+.tr-picker .tr-grid { padding: 4px; }
+
+.tr-annot { position: fixed; inset: 0; z-index: 96; display: flex; flex-direction: column; background: #0b0c10; color: #fff; }
+.tr-annot-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
+.tr-annot-bar .tr-btn { min-height: 44px; }
+.tr-annot-bar .tr-btn.ghost { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.tr-annot-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 6px; }
+.tr-annot-canvas { max-width: 100%; max-height: 100%; touch-action: none; border-radius: 6px; cursor: crosshair; }
+.tr-annot-text { display: flex; gap: 8px; padding: 8px 12px; }
+.tr-annot-text[hidden] { display: none; }
+.tr-annot-text input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 0; border-radius: 12px; font-size: 16px; color: var(--tr-ink); }
+.tr-annot-text .tr-btn { min-height: 48px; }
+.tr-annot-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 8px 12px 4px; }
+.tr-annot-group { display: flex; gap: 6px; }
+.tr-annot-tool { min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; background: rgba(255, 255, 255, 0.1); color: #fff; font-weight: 720; cursor: pointer; }
+.tr-annot-tool[aria-pressed="true"] { background: #fff; color: var(--tr-ink); }
+.tr-annot-tool:disabled { opacity: 0.35; }
+.tr-annot-color { width: 44px; height: 44px; border: 3px solid rgba(255, 255, 255, 0.25); border-radius: 50%; background: var(--c); cursor: pointer; }
+.tr-annot-color[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25); }
+.tr-annot-hint { margin: 0; padding: 4px 12px calc(12px + env(safe-area-inset-bottom)); color: #9aa0ad; font-size: 12.5px; text-align: center; }
