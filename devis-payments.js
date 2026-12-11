@@ -153,12 +153,14 @@
       const toInvoice = state.toInvoice || [];
       const invoiceBlock = toInvoice.length
         ? el("section", { class: "pay-to-invoice" }, [
-            el("h3", { text: `${toInvoice.length} facture${toInvoice.length > 1 ? "s" : ""} d'acompte à envoyer` }),
-            el("p", { class: "muted small", text: "Palier d'avancement atteint sur le chantier. Vérifiez les photos, puis envoyez la facture." }),
+            el("h3", { text: `${toInvoice.length} facture${toInvoice.length > 1 ? "s" : ""} à envoyer` }),
+            el("p", { class: "muted small", text: "Palier d'avancement atteint ou PV de réception signé sur le chantier. Vérifiez les photos, puis envoyez la facture." }),
             table(["Chantier", "Échéance", "Avancement", { text: "Montant TTC", class: "num" }, ""], toInvoice.map((step) => el("tr", {}, [
               el("td", {}, [el("strong", { text: step.clientName }), el("span", { class: "sub", text: step.quoteNumber ? `Devis ${step.quoteNumber}` : "" })]),
               el("td", {}, [step.label, el("span", { class: "sub", text: `${step.percent} % du devis` })]),
-              el("td", {}, [badge("warn", `${pct(step.siteProgress)} réalisé`), el("span", { class: "sub", text: `palier ${step.progressAt} %` })]),
+              el("td", {}, step.reception
+                ? [badge("warn", `PV signé le ${dateFr(step.reception.receivedOn)}`), el("span", { class: "sub", text: step.reception.openReserves ? `${step.reception.openReserves} réserve(s) à lever` : "sans réserve en cours" })]
+                : [badge("warn", `${pct(step.siteProgress)} réalisé`), el("span", { class: "sub", text: `palier ${step.progressAt} %` })]),
               el("td", { class: "num", text: money(step.amount) }),
               el("td", { class: "actions" }, [
                 step.projectId ? el("a", { class: "secondary mini", href: `/terrain.html#chantier/${encodeURIComponent(step.projectId)}`, text: "Voir les photos" }) : null,
@@ -198,7 +200,7 @@
         el("td", { class: "nowrap", text: step.dueOn ? dateFr(step.dueOn) : "À fixer" }),
         el("td", { class: "num", text: money(step.amount) }),
         el("td", {}, step.status === "paid" ? badge("ok", `Encaissée le ${dateFr(step.paidOn)}`)
-          : step.toInvoice ? badge("warn", `À facturer · palier ${step.progressAt} % atteint`)
+          : step.toInvoice ? badge("warn", step.reception ? "À facturer · PV de réception signé" : `À facturer · palier ${step.progressAt} % atteint`)
           : step.status === "late" ? badge("bad", `En retard · ${step.lateDays} j`) : badge("info", "À encaisser")),
         el("td", { class: "actions" }, step.status === "paid"
           ? state.canRecord ? el("button", { class: "link", type: "button", text: "Annuler", onclick: () => cancelSheet(step.paymentId, `Encaissement ${step.label} · ${d.clientName}`, reload) }) : null

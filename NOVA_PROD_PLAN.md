@@ -105,7 +105,8 @@ Sources : cahier Nova Prod d'Otar (30/09/2026) et cahier Nova+ (§ 7, § 11).
 
 **Prod 2 — Valider et clôturer**
 - « Faire signer » depuis le terrain (moteur Nova+), règle menuiserie.
-- Parcours de réception : réserves, PV, levée par le ST, solde.
+- ✅ Parcours de réception (branche `feature/nova-prod-2`) : onglet « Réception » de la fiche chantier. Réserve = lot (donc ST) + photo annotable + délai ; PV signé par le client sur le téléphone, figé en PDF ; extrait des réserves pour chaque ST (PDF, lien, e-mail) ; levée déclarée par le ST avec photo, validée ou refusée par le chargé de projet (ou levée directe) ; Paiements : solde client exigible au PV signé, solde ST débloqué quand ses réserves sont levées. Rien ne s'efface (brouillon annulé, réserve retirée, historique des levées gardé). Le suivi du bureau n'est pas écrit.
+- Reste dans la réception : réserves de parfait achèvement après le PV (année de garantie), signature du PV à distance (moteur de signature), relance automatique des ST en retard.
 - Visuary : plan du logement, observations et photos placées sur le plan (comme Archireport), visite pièce par pièce.
 - Hors connexion (file d'envoi des photos et de l'avancement).
 

@@ -219,12 +219,14 @@
       ["avancement", "Avancement", d.claims?.length || 0],
       ["planning", "Planning", 0],
       ["visites", "Visites", d.visits],
+      ["reception", "Réception", d.reception ? d.reception.declared || d.reception.open : 0],
       ["messages", "Messages", d.messagesUnread],
       ["photos", "Photos", d.photos.length],
       ["documents", "Docs", d.documents.length],
     ];
     const base = `#chantier/${encodeURIComponent(d.project.id)}`;
-    const content = { avancement: lotsView, planning: planningView, visites: visitsView, messages: messagesView, photos: photosView, documents: documentsView }[tab] || lotsView;
+    const content = { avancement: lotsView, planning: planningView, visites: visitsView, reception: receptionView, messages: messagesView, photos: photosView, documents: documentsView }[tab] || lotsView;
+    document.querySelectorAll(".tr-fab[data-rec]").forEach((node) => node.remove());
     fill(root,
       h("header", { class: "tr-head" }, [
         h("a", { class: "tr-back", href: "#", "aria-label": "Retour à mes chantiers" }, "‹ Chantiers"),
@@ -241,11 +243,15 @@
       ]),
       // Seuls les onglets restent fixés en haut : sur téléphone, l'écran reste au contenu.
       h("nav", { class: "tr-tabs", "aria-label": "Rubriques du chantier" }, tabs.map(([key, label, count]) =>
-        h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { class: key === "messages" || key === "avancement" ? "unread" : null, text: String(count) }) : null]))),
+        h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { class: key === "messages" || key === "avancement" || (key === "reception" && d.reception?.declared) ? "unread" : null, text: String(count) }) : null]))),
       h("section", { class: "tr-content" }, content(d)),
       d.canWrite && tab === "visites" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Commencer une visite", onclick: newVisit }, [h("span", { "aria-hidden": "true", text: "+" }), "Visite"]) : null,
-      d.canWrite && !["planning", "visites", "messages"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
+      d.canWrite && !["planning", "visites", "messages", "reception"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
     );
+    // Onglet actif toujours visible sur téléphone (la barre défile à l'horizontale).
+    const nav = root.querySelector(".tr-tabs");
+    const active = nav?.querySelector(".active");
+    if (nav && active) nav.scrollLeft = Math.max(0, active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2);
   }
 
   function lotsView(d) {
@@ -1323,9 +1329,367 @@
     box.querySelector(".tr-viewer-close").focus();
   }
 
+  // ---------- Réception (Prod 2) : réserves, PV signé sur place, levée ----------
+  // Une réserve = un lot (donc son ST) + une photo (annotable) + un délai. Le client signe le PV sur ce
+  // téléphone ; le PV est alors figé. Le ST déclare la levée par son lien, le chargé de projet valide.
+  let recData = null;
+  let recBox = null;
+  const recUrl = (suffix = "") => `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/reception${suffix}`;
+  const isoDay = (iso) => (iso ? dateFr(`${iso}T12:00:00`) : "");
+
+  function receptionView() {
+    recBox = h("div", { class: "tr-rec" }, h("p", { class: "tr-loading", text: "Chargement de la réception…" }));
+    reloadReception();
+    return recBox;
+  }
+
+  async function reloadReception() {
+    try {
+      recData = await api(recUrl());
+      drawReception();
+    } catch (failure) {
+      fill(recBox, h("p", { class: "tr-empty", text: failure.message }));
+    }
+  }
+
+  // Après une action : la fiche (pastilles, galerie) et la réception sont relues.
+  async function refreshAll(message) {
+    current = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}`);
+    drawDetail("reception");
+    if (message) toast(message);
+  }
+
+  function drawReception() {
+    const { reception, reserves, canWrite } = recData;
+    document.querySelectorAll(".tr-fab[data-rec]").forEach((node) => node.remove());
+    if (!reception) {
+      return fill(recBox, h("div", { class: "tr-empty-block" }, [
+        h("strong", { text: "Réception des travaux" }),
+        h("p", { text: canWrite
+          ? "En fin de chantier, avec le client : relevez les réserves lot par lot, photo à l'appui, puis faites-lui signer le PV sur ce téléphone. Chaque ST reçoit ses réserves et les lève par son lien."
+          : "Le chargé de projet ouvre la réception en fin de chantier, avec le client." }),
+        canWrite ? h("button", { type: "button", class: "tr-btn primary", text: "Commencer la réception", onclick: startReception }) : null,
+      ]));
+    }
+    const draft = reception.status === "draft";
+    const editable = draft && canWrite;
+    const groups = new Map();
+    for (const reserve of reserves) {
+      if (!groups.has(reserve.lotId)) groups.set(reserve.lotId, { title: reserve.lotName, subtitle: reserve.subcontractor, items: [] });
+      groups.get(reserve.lotId).items.push(reserve);
+    }
+    const open = reserves.filter((reserve) => reserve.status !== "lifted").length;
+    fill(recBox,
+      draft ? h("section", { class: "tr-visit-form" }, [
+        h("p", { class: "tr-rec-lead" }, [h("strong", { text: "Brouillon du PV" }), ` · ${reserves.length} réserve${reserves.length > 1 ? "s" : ""}`]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Date de la réception" }), h("input", { type: "date", value: reception.receivedOn, max: recData.today, disabled: !editable, onchange: (event) => event.target.value && patchReception({ receivedOn: event.target.value }) })]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Présents" }), h("input", { type: "text", maxlength: 300, value: reception.attendees, placeholder: "Client, ST présents…", disabled: !editable, onchange: (event) => patchReception({ attendees: event.target.value }) })]),
+      ]) : signedBlock(open),
+      !draft && recData.subcontractors.length ? h("section", { class: "tr-rec-sts" }, [
+        h("h2", { class: "tr-section-title", text: "Par sous-traitant" }),
+        h("ul", {}, recData.subcontractors.map((st) => h("li", {}, [
+          h("div", {}, [h("strong", { text: st.name }), h("span", { text: `${st.lots.join(", ")} · ${st.total ? (st.open ? `${st.open} sur ${st.total} à lever` : `${st.total} levée${st.total > 1 ? "s" : ""}`) : "sans réserve"}` })]),
+          st.pdfUrl ? h("a", { class: "tr-btn small ghost", href: st.pdfUrl, target: "_blank", rel: "noopener", text: "Extrait PDF" }) : null,
+        ]))),
+      ]) : null,
+      reserves.length ? [...groups.values()].map((group) => h("section", { class: "tr-obs-group" }, [
+        h("h2", { class: "tr-section-title" }, [group.title, group.subtitle ? h("small", { text: ` · ${group.subtitle}` }) : null]),
+        h("ol", { class: "tr-obs-list" }, group.items.map((reserve) => reserveCard(reserve, { editable, canWrite, draft }))),
+      ])) : h("div", { class: "tr-empty-block" }, [
+        h("strong", { text: draft ? "Aucune réserve pour l'instant" : "Réception sans réserve" }),
+        h("p", { text: draft ? (editable ? "Touchez « Réserve » pour chaque défaut constaté. Sans réserve, faites signer directement." : "Aucune réserve relevée.") : "Le client a accepté les travaux sans réserve." }),
+      ]),
+      editable ? h("div", { class: "tr-visit-close" }, [
+        h("button", { type: "button", class: "tr-btn primary wide", text: "Faire signer le PV au client", onclick: signReceptionSheet }),
+        h("p", { class: "tr-field-hint", text: "Le PV est alors figé : plus d'ajout ni de modification. Le solde client devient exigible dans Paiements." }),
+        h("button", { type: "button", class: "tr-link", text: "Annuler cette réception", onclick: cancelReception }),
+      ]) : null,
+    );
+    if (editable) document.body.append(h("button", { class: "tr-fab", "data-rec": "", type: "button", "aria-label": "Ajouter une réserve", onclick: reserveSheet }, [h("span", { "aria-hidden": "true", text: "+" }), "Réserve"]));
+  }
+
+  function signedBlock(open) {
+    const { reception, sends, canWrite, emailReady } = recData;
+    return h("section", { class: "tr-notice tr-visit-done" }, [
+      h("strong", { text: `PV signé le ${isoDay(reception.receivedOn)}` }),
+      h("p", { class: open ? "warn" : "ok", text: `Par ${reception.signerName}${reception.signedBy ? `, recueilli par ${reception.signedBy}` : ""} · ${recData.reserves.length ? (open ? `${open} réserve${open > 1 ? "s" : ""} à lever` : "toutes les réserves sont levées") : "sans réserve"}` }),
+      h("div", { class: "tr-plan-actions" }, [
+        h("a", { class: "tr-btn ghost", href: reception.pdfUrl, target: "_blank", rel: "noopener", text: "Ouvrir le PV" }),
+        canWrite ? h("button", { type: "button", class: "tr-btn primary", text: "Envoyer par e-mail", onclick: sendReceptionSheet, disabled: !emailReady }) : null,
+      ]),
+      canWrite && !emailReady ? h("p", { class: "warn", text: "Envoi par e-mail pas encore activé (clé Brevo) : ouvrez le PDF et partagez-le depuis le téléphone." }) : null,
+      sends.length ? h("ul", { class: "tr-sends" }, sends.map((send) => h("li", { class: send.status === "failed" ? "warn" : "" }, `${send.recipientName || send.recipient} · ${{ sent: "envoyé", simulated: "simulé (test)", failed: "échec" }[send.status] || send.status} · ${dateFr(send.createdAt, true)}`))) : null,
+    ]);
+  }
+
+  function reserveCard(reserve, { editable, canWrite, draft }) {
+    const last = reserve.last;
+    const tone = reserve.status === "lifted" ? "lifted" : reserve.status === "declared" ? "declared" : reserve.late ? "urgent" : "todo";
+    const chip = reserve.status === "lifted" ? `Levée le ${dateFr(reserve.liftedAt)}` : reserve.status === "declared" ? "Levée déclarée par le ST" : reserve.late ? `En retard · ${isoDay(reserve.dueOn)}` : `À lever avant le ${isoDay(reserve.dueOn)}`;
+    return h("li", { class: `tr-obs ${tone}` }, [
+      h("button", { type: "button", class: "tr-obs-photo", style: { backgroundImage: `url("${reserve.photoUrl}")` }, "aria-label": "Voir la photo de la réserve", onclick: () => viewer({ url: reserve.photoUrl, caption: reserve.description, lotName: reserve.lotName }) }, reserve.annotated ? h("span", { class: "tr-tile-tag", text: "Annotée" }) : null),
+      h("div", { class: "tr-obs-body" }, [
+        h("p", { class: "tr-obs-meta" }, [h("strong", { text: `N° ${reserve.number}` }), draft ? h("span", { class: "tr-level", text: `Délai ${isoDay(reserve.dueOn)}` }) : h("span", { class: `tr-level ${tone}`, text: chip })]),
+        h("p", { class: "tr-obs-text", text: reserve.description }),
+        // Dernier évènement : déclaration du ST (photo, note), refus, levée.
+        !draft && last ? h("div", { class: "tr-rec-event" }, [
+          last.photoUrl ? h("button", { type: "button", class: "tr-thumb", style: { backgroundImage: `url("${last.photoUrl}")` }, "aria-label": "Voir la photo de la levée", onclick: () => viewer({ url: last.photoUrl, caption: `Levée · ${reserve.description}`, by: last.by, at: last.at, note: last.note }) }) : null,
+          h("span", {}, [
+            h("strong", { text: { declared: `${last.by} déclare la réserve levée`, rejected: `Levée refusée par ${last.by}`, lifted: `Levée validée par ${last.by}` }[last.event] }),
+            h("span", { text: [dateFr(last.at, true), last.note].filter(Boolean).join(" · ") }),
+          ]),
+        ]) : null,
+        editable ? h("button", { type: "button", class: "tr-link", text: "Retirer", onclick: () => removeReserve(reserve) }) : null,
+        !draft && canWrite && reserve.status === "declared" ? h("div", { class: "tr-claim-actions" }, [
+          h("button", { type: "button", class: "tr-btn small primary", text: "Valider la levée", onclick: () => decideReserve(reserve, true) }),
+          h("button", { type: "button", class: "tr-btn small ghost", text: "Refuser", onclick: () => decideReserve(reserve, false) }),
+        ]) : null,
+        !draft && canWrite && reserve.status === "open" ? h("div", { class: "tr-claim-actions" }, [
+          h("button", { type: "button", class: "tr-btn small ghost", text: "Lever moi-même", onclick: () => liftSheet(reserve) }),
+        ]) : null,
+      ]),
+    ]);
+  }
+
+  async function startReception() {
+    try {
+      await api(recUrl(), { method: "POST", body: {} });
+      await refreshAll("Réception ouverte.");
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  async function patchReception(patch) {
+    try {
+      recData.reception = await api(recUrl(), { method: "PATCH", body: patch });
+      toast("Enregistré.");
+    } catch (failure) {
+      toast(failure.message, "error");
+      reloadReception();
+    }
+  }
+
+  async function cancelReception() {
+    if (!window.confirm("Annuler cette réception ? Elle reste gardée dans l'historique, avec ses réserves ; vous pourrez en ouvrir une autre.")) return;
+    try {
+      await api(recUrl("/annuler"), { method: "POST", body: {} });
+      await refreshAll("Réception annulée.");
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  async function removeReserve(reserve) {
+    if (!window.confirm("Retirer cette réserve du PV ? Elle reste gardée dans l'historique.")) return;
+    try {
+      await api(recUrl(`/reserves/${reserve.id}/retirer`), { method: "POST", body: {} });
+      await refreshAll("Réserve retirée.");
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  // Photo nouvelle ou de la galerie (jamais interne), annotable : mêmes gestes que la visite.
+  function annotatedPhotoField() {
+    let chosen = null;
+    let annotated = null;
+    const preview = h("div", { class: "tr-obs-preview" });
+    const gallery = current.photos.filter((photo) => !photo.internal);
+    const draw = () => {
+      const url = annotated?.dataUrl || (chosen?.source === "new" ? chosen.photo.dataUrl : chosen?.url);
+      fill(preview, url ? [
+        h("span", { class: "tr-obs-preview-img", style: { backgroundImage: `url("${url}")` }, "aria-hidden": "true" }),
+        h("span", { class: "tr-obs-preview-actions" }, [
+          h("button", { type: "button", class: "tr-btn primary", text: annotated ? "Refaire l'annotation" : "Annoter", onclick: () => annotate(chosen.source === "new" ? chosen.photo.dataUrl : chosen.url, (result) => ((annotated = result), draw())) }),
+          h("button", { type: "button", class: "tr-btn ghost", text: "Changer", onclick: () => ((chosen = null), (annotated = null), draw()) }),
+        ]),
+      ] : [
+        h("label", { class: "tr-btn ghost" }, [h("input", { type: "file", accept: "image/*", capture: "environment", class: "tr-visually-hidden", onchange: async (event) => {
+          try {
+            chosen = { source: "new", photo: await readPhoto(event.target.files[0]) };
+            annotated = null;
+            draw();
+          } catch (failure) {
+            toast(failure.message, "error");
+          }
+        } }), "Prendre une photo"]),
+        gallery.length ? h("button", { type: "button", class: "tr-btn ghost", text: `Galerie (${gallery.length})`, onclick: () => pickGallery((photo) => ((chosen = { source: "gallery", id: photo.id, url: photo.url }), (annotated = null), draw())) }) : null,
+      ]);
+    };
+    draw();
+    return {
+      node: preview,
+      get ready() { return Boolean(chosen); },
+      payload: () => ({
+        ...(chosen?.source === "new" ? { photo: chosen.photo } : {}),
+        ...(chosen?.source === "gallery" ? { photoId: chosen.id } : {}),
+        ...(annotated ? { annotated: { name: "annotation.jpg", type: "image/jpeg", dataUrl: annotated.dataUrl }, annotations: annotated.annotations } : {}),
+      }),
+    };
+  }
+
+  function reserveSheet() {
+    const reception = recData.reception;
+    const lot = h("select", { required: true }, [h("option", { value: "", text: "Choisir le lot…" }), ...current.lots.map((item) => h("option", { value: item.id, text: item.subcontractor ? `${item.name} · ${item.subcontractor}` : item.name }))]);
+    const description = h("textarea", { rows: 3, maxlength: 1000, required: true, placeholder: "Le défaut constaté, précisément (pièce, endroit)…" });
+    const due = h("input", { type: "date", min: reception.receivedOn, value: isoAdd(reception.receivedOn, 30) });
+    const photo = annotatedPhotoField();
+    sheet({
+      title: "Nouvelle réserve",
+      intro: "Le lot désigne l'entreprise qui lève la réserve. La photo est obligatoire.",
+      body: [
+        h("label", { class: "tr-field" }, [h("span", { text: "Lot concerné" }), lot]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Réserve" }), description]),
+        h("div", { class: "tr-field" }, [h("span", { text: "Photo" }), photo.node]),
+        h("label", { class: "tr-field" }, [h("span", { text: "À lever avant le" }), due]),
+      ],
+      submitLabel: "Ajouter la réserve",
+      onSubmit: async () => {
+        if (!lot.value) throw new Error("Choisissez le lot concerné.");
+        if (!description.value.trim()) throw new Error("Décrivez la réserve.");
+        if (!photo.ready) throw new Error("Ajoutez la photo de la réserve.");
+        await api(recUrl("/reserves"), { method: "POST", body: { lotId: lot.value, description: description.value, dueOn: due.value || undefined, ...photo.payload() } });
+        await refreshAll("Réserve ajoutée.");
+      },
+    });
+  }
+
+  // Signature du client sur l'écran (doigt) : le PV est produit et figé.
+  function signaturePad() {
+    const canvas = h("canvas", { class: "tr-sign-canvas", "aria-label": "Zone de signature" });
+    const wrap = h("div", { class: "tr-sign" }, [canvas, h("span", { class: "tr-sign-hint", text: "Signez ici avec le doigt" })]);
+    const context = canvas.getContext("2d");
+    let drawing = false;
+    let empty = true;
+    let last = null;
+    const resize = () => {
+      const ratio = Math.max(window.devicePixelRatio || 1, 1);
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.round(rect.width * ratio);
+      canvas.height = Math.round(rect.height * ratio);
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      Object.assign(context, { lineWidth: 2.6, lineCap: "round", lineJoin: "round", strokeStyle: "#101116" });
+    };
+    const point = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    };
+    canvas.addEventListener("pointerdown", (event) => {
+      if (!canvas.width) resize();
+      drawing = true;
+      last = point(event);
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!drawing) return;
+      const next = point(event);
+      context.beginPath();
+      context.moveTo(last.x, last.y);
+      context.lineTo(next.x, next.y);
+      context.stroke();
+      last = next;
+      if (empty) (empty = false), wrap.classList.add("signed");
+    });
+    const stop = () => (drawing = false);
+    canvas.addEventListener("pointerup", stop);
+    canvas.addEventListener("pointercancel", stop);
+    requestAnimationFrame(resize);
+    return {
+      node: wrap,
+      isEmpty: () => empty,
+      clear: () => (context.clearRect(0, 0, canvas.width, canvas.height), (empty = true), wrap.classList.remove("signed")),
+      toDataUrl: () => canvas.toDataURL("image/png"),
+    };
+  }
+
+  function signReceptionSheet() {
+    const count = recData.reserves.length;
+    const name = h("input", { type: "text", maxlength: 120, required: true, value: recData.defaultSigner || "", autocomplete: "name" });
+    const pad = signaturePad();
+    const accept = h("input", { type: "checkbox" });
+    sheet({
+      title: "Signature du PV",
+      intro: count
+        ? `Le client accepte les travaux avec ${count} réserve${count > 1 ? "s" : ""}, à lever dans les délais indiqués. Faites-lui relire la liste avant de signer.`
+        : "Le client accepte les travaux sans réserve.",
+      body: [
+        h("label", { class: "tr-field" }, [h("span", { text: "Nom du maître d'ouvrage" }), name]),
+        h("div", { class: "tr-field" }, [h("span", { text: "Signature" }), pad.node, h("button", { type: "button", class: "tr-link", text: "Effacer", onclick: pad.clear })]),
+        h("label", { class: "tr-check" }, [accept, h("span", { text: count ? `J'accepte les travaux avec les ${count} réserve${count > 1 ? "s" : ""} listée${count > 1 ? "s" : ""}.` : "J'accepte les travaux sans réserve." })]),
+      ],
+      submitLabel: "Signer le PV",
+      onSubmit: async () => {
+        if (!name.value.trim()) throw new Error("Indiquez le nom du signataire.");
+        if (pad.isEmpty()) throw new Error("Le client doit signer dans le cadre.");
+        if (!accept.checked) throw new Error("Le client doit cocher l'acceptation des travaux.");
+        await api(recUrl("/signer"), { method: "POST", body: { signerName: name.value, accept: true, signatureImage: pad.toDataUrl() } });
+        await refreshAll("PV signé. Le solde client est exigible dans Paiements.");
+      },
+    });
+  }
+
+  function liftSheet(reserve) {
+    const photo = photoField("Photo de la réserve levée");
+    const note = h("textarea", { rows: 2, maxlength: 500, placeholder: "Ce qui a été fait (facultatif)" });
+    sheet({
+      title: `Lever la réserve n° ${reserve.number}`,
+      intro: reserve.description,
+      body: [photo.node, h("label", { class: "tr-field" }, [h("span", { text: "Note" }), note])],
+      submitLabel: "Réserve levée",
+      onSubmit: async () => {
+        if (!photo.value) throw new Error("Une photo est obligatoire pour lever une réserve.");
+        await api(recUrl(`/reserves/${reserve.id}/lever`), { method: "POST", body: { photo: photo.value, note: note.value } });
+        await refreshAll("Réserve levée.");
+      },
+    });
+  }
+
+  function decideReserve(reserve, accept) {
+    const note = h("textarea", { rows: 2, maxlength: 500, placeholder: accept ? "Commentaire (facultatif)" : "Ce qu'il reste à faire, visible par le ST" });
+    sheet({
+      title: accept ? "Valider la levée ?" : "Refuser la levée ?",
+      intro: accept
+        ? `Réserve n° ${reserve.number} levée, avec la photo du ST. Quand toutes ses réserves sont levées, son solde se débloque dans Paiements.`
+        : `La réserve n° ${reserve.number} redevient à lever. Le ST voit votre motif sur son lien.`,
+      body: h("label", { class: "tr-field" }, [h("span", { text: accept ? "Commentaire" : "Motif" }), note]),
+      submitLabel: accept ? "Valider" : "Refuser",
+      onSubmit: async () => {
+        if (!accept && !note.value.trim()) throw new Error("Dites au ST ce qui manque.");
+        await api(recUrl(`/reserves/${reserve.id}/${accept ? "valider" : "refuser"}`), { method: "POST", body: { note: note.value } });
+        await refreshAll(accept ? "Levée validée." : "Levée refusée.");
+      },
+    });
+  }
+
+  function sendReceptionSheet() {
+    const rows = recData.recipients.map((recipient) => ({ recipient, box: h("input", { type: "checkbox", checked: true }) }));
+    const extra = h("input", { type: "email", placeholder: "autre@adresse.fr", autocomplete: "email" });
+    sheet({
+      title: "Envoyer le PV",
+      intro: "Le client reçoit le PV signé ; chaque sous-traitant reçoit l'extrait de ses réserves (ou « sans réserve »).",
+      body: [
+        rows.length ? rows.map(({ recipient, box }) => h("label", { class: "tr-check" }, [box, h("span", {}, [h("strong", { text: recipient.name || recipient.email }), ` · ${recipient.role}`, h("br"), h("small", { text: recipient.email })])]))
+          : h("p", { class: "tr-field-hint", text: "Aucune adresse connue pour le client ni les ST : saisissez-en une." }),
+        h("label", { class: "tr-field" }, [h("span", { text: "Autre destinataire (reçoit le PV)" }), extra]),
+      ],
+      submitLabel: "Envoyer",
+      onSubmit: async () => {
+        const recipients = rows.filter(({ box }) => box.checked).map(({ recipient }) => ({ email: recipient.email, name: recipient.name, stKey: recipient.stKey || null }));
+        if (extra.value.trim()) recipients.push({ email: extra.value.trim() });
+        if (!recipients.length) throw new Error("Choisissez au moins un destinataire.");
+        const { results } = await api(recUrl("/envoi"), { method: "POST", body: { recipients } });
+        const failed = results.filter((result) => !result.ok);
+        toast(failed.length ? `${failed.length} envoi(s) en échec : ${failed.map((result) => result.email).join(", ")}` : `PV envoyé à ${results.length} destinataire${results.length > 1 ? "s" : ""}.`, failed.length ? "error" : "ok");
+        reloadReception();
+      },
+    });
+  }
+
   // ---------- Routage ----------
   async function route() {
-    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|visites|messages|photos|documents))?$/);
+    document.querySelectorAll(".tr-fab[data-rec]").forEach((node) => node.remove());
+    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|visites|reception|messages|photos|documents))?$/);
     const visit = location.hash.match(/^#chantier\/([^/]+)\/visites\/(\d+)$/);
     try {
       if (visit) await renderVisit(decodeURIComponent(visit[1]), visit[2]);

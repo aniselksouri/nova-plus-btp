@@ -143,3 +143,15 @@ button, input, textarea { font: inherit; color: inherit; }
 .iv-toast.show { transform: translate(-50%, 0); opacity: 1; }
 .iv-toast.error { background: var(--red); }
 @media (prefers-reduced-motion: reduce) { .iv-toast { transition: none; } }
+
+/* ---------- Réception : réserves ---------- */
+.iv-reception { display: grid; gap: 10px; }
+.iv-reception > .iv-lot-head h2 { margin: 0; }
+.iv-reserves { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.iv-reserve { display: flex; gap: 12px; padding: 12px 0 0; border-top: 1px solid var(--line); }
+.iv-reserve-photo { flex: 0 0 84px; height: 84px; border: 0; border-radius: 12px; background: #dfe2ea center / cover no-repeat; cursor: zoom-in; }
+.iv-reserve-main { display: grid; gap: 6px; min-width: 0; flex: 1; align-content: start; }
+.iv-reserve-main p { margin: 0; overflow-wrap: anywhere; }
+.iv-reserve-main .iv-lot-head strong { font-size: 14px; }
+.iv-reserve-main .iv-btn { justify-self: start; min-height: 44px; }
+.iv-reserve-main .iv-link { justify-self: start; color: var(--accent); }

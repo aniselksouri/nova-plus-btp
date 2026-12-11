@@ -123,7 +123,7 @@
   // ---------- Sous-traitant : ses lots ----------
   function stLots(d) {
     if (!d.lots.length) return h("div", { class: "iv-card" }, h("p", { class: "iv-muted", text: "Aucun lot ne vous est attribué sur ce chantier pour le moment." }));
-    return h("div", { class: "iv-list" }, d.lots.map((lot) => h("article", { class: "iv-card iv-lot" }, [
+    return h("div", { class: "iv-list" }, [receptionCard(d), ...d.lots.map((lot) => h("article", { class: "iv-card iv-lot" }, [
       h("div", { class: "iv-lot-head" }, [h("h2", { text: lot.name }), h("span", { class: `iv-chip ${lot.phase}`, text: lot.confirmed && lot.phase === "confirmed" ? "Dates confirmées" : lot.phaseLabel })]),
       h("p", { class: "iv-dates", text: range(lot.startsOn, lot.endsOn) }),
       bar(lot.progress),
@@ -131,7 +131,7 @@
       !lot.canConfirm && lot.confirmed ? h("p", { class: "iv-ok", text: "✓ Vous avez confirmé ces dates." }) : null,
       claimLine(lot),
       lot.progress < 100 ? h("button", { class: "iv-btn", type: "button", text: "Déclarer mon avancement", onclick: () => claimSheet(lot) }) : null,
-    ])));
+    ]))]);
   }
 
   // Libellé et pourcentage au-dessus d'une barre fine : lisible à 0 % comme à 100 %.
@@ -215,6 +215,89 @@
     document.body.append(overlay);
   }
 
+  // ---------- Réception : réserves (ST : les siennes, à lever ; client : le PV et leur état) ----------
+  function reserveStatus(reserve) {
+    if (reserve.status === "lifted") return h("span", { class: "iv-chip done", text: reserve.liftedAt ? `Levée le ${dateFr(reserve.liftedAt, { day: "numeric", month: "short" })}` : "Levée" });
+    if (reserve.status === "declared") return h("span", { class: "iv-chip confirmed", text: "Levée en vérification" });
+    return h("span", { class: `iv-chip ${reserve.late ? "late" : "proposed"}`, text: `${reserve.late ? "En retard · " : "Avant le "}${dateFr(reserve.dueOn, { day: "numeric", month: "short" })}` });
+  }
+
+  function reserveItem(reserve, { st }) {
+    return h("li", { class: "iv-reserve" }, [
+      h("button", { type: "button", class: "iv-reserve-photo", style: { backgroundImage: `url("${reserve.photoUrl}")` }, "aria-label": `Photo de la réserve n° ${reserve.number}`, onclick: () => viewer({ url: reserve.photoUrl, lotName: reserve.lotName, caption: reserve.description }) }),
+      h("div", { class: "iv-reserve-main" }, [
+        h("div", { class: "iv-lot-head" }, [h("strong", { text: `N° ${reserve.number} · ${reserve.lotName}` }), reserveStatus(reserve)]),
+        h("p", { text: reserve.description }),
+        reserve.refusal ? h("p", { class: "iv-claim no", text: `Levée non validée : ${reserve.refusal}` }) : null,
+        reserve.status === "declared" && st ? h("p", { class: "iv-claim pending", text: "Déclarée levée : le chargé de projet vérifie votre photo." }) : null,
+        reserve.liftPhotoUrl ? h("button", { type: "button", class: "iv-link", text: "Voir la photo de la levée", onclick: () => viewer({ url: reserve.liftPhotoUrl, lotName: reserve.lotName, caption: `Levée · ${reserve.description}` }) }) : null,
+        st && reserve.status === "open" ? h("button", { class: "iv-btn primary", type: "button", text: "Réserve levée", onclick: () => reserveSheet(reserve) }) : null,
+      ]),
+    ]);
+  }
+
+  function receptionCard(d) {
+    const r = d.reception;
+    if (!r) return null;
+    const st = d.guest.kind === "st";
+    const done = r.total - r.open;
+    return h("article", { class: "iv-card iv-reception" }, [
+      h("div", { class: "iv-lot-head" }, [
+        h("h2", { text: st ? "Vos réserves" : "Réception des travaux" }),
+        r.total ? h("span", { class: `iv-chip ${r.open ? "proposed" : "done"}`, text: r.open ? `${r.open} à lever` : "Toutes levées" }) : h("span", { class: "iv-chip done", text: "Sans réserve" }),
+      ]),
+      h("p", { class: "iv-muted", text: st
+        ? (r.total ? `Réception signée le ${dateFr(r.receivedOn)}. Levez chaque réserve avant sa date, puis déclarez-la avec une photo.` : `Réception signée le ${dateFr(r.receivedOn)} : aucune réserve sur vos lots.`)
+        : `PV signé le ${dateFr(r.receivedOn)}${r.signerName ? ` par ${r.signerName}` : ""}. ${r.total ? `${done} réserve${done > 1 ? "s" : ""} levée${done > 1 ? "s" : ""} sur ${r.total}.` : "Travaux acceptés sans réserve."}` }),
+      r.reserves.length ? h("ol", { class: "iv-reserves" }, r.reserves.map((reserve) => reserveItem(reserve, { st }))) : null,
+      h("a", { class: "iv-doc", href: r.pdfUrl, target: "_blank", rel: "noopener" }, [h("span", { text: st ? "Mes réserves (état du jour)" : "Procès-verbal de réception signé" }), h("strong", { text: "PDF" })]),
+    ]);
+  }
+
+  function reserveSheet(reserve) {
+    let photo = null;
+    const error = h("p", { class: "iv-error", role: "alert" });
+    const preview = h("div", { class: "iv-shot" }, h("span", { text: "Photo obligatoire" }));
+    const note = h("textarea", { rows: 2, maxlength: 500, placeholder: "Ce que vous avez fait (facultatif)" });
+    const submit = h("button", { class: "iv-btn primary", type: "submit", text: "Déclarer la réserve levée" });
+    const overlay = h("div", { class: "iv-overlay", onclick: (event) => event.target === overlay && close() });
+    const close = () => overlay.remove();
+    const form = h("form", { class: "iv-sheet", "aria-label": `Réserve n° ${reserve.number}` }, [
+      h("h2", { text: `Réserve n° ${reserve.number}` }),
+      h("p", { class: "iv-muted", text: `${reserve.lotName} · ${reserve.description}` }),
+      h("label", { class: "iv-btn iv-file" }, [
+        h("input", { type: "file", accept: "image/*", capture: "environment", class: "iv-hidden", onchange: async (event) => {
+          try {
+            photo = await readPhoto(event.target.files[0]);
+            fill(preview, h("img", { src: photo.dataUrl, alt: "Photo jointe" }));
+          } catch (failure) {
+            error.textContent = failure.message;
+          }
+        } }),
+        "📷 Photo de la réserve levée",
+      ]),
+      preview, note, error,
+      h("p", { class: "iv-muted", text: "Le chargé de projet vérifie votre photo avant de valider la levée." }),
+      h("div", { class: "iv-row" }, [h("button", { class: "iv-btn", type: "button", text: "Annuler", onclick: close }), submit]),
+    ]);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!photo) return (error.textContent = "Ajoutez une photo de la réserve levée.");
+      submit.disabled = true;
+      try {
+        await api("/api/invite/reserve", { reserveId: reserve.id, photo, note: note.value });
+        close();
+        toast("Levée déclarée. Le chargé de projet va vérifier.");
+        await load();
+      } catch (failure) {
+        error.textContent = failure.message;
+        submit.disabled = false;
+      }
+    });
+    overlay.append(form);
+    document.body.append(overlay);
+  }
+
   // ---------- Client : avancement ----------
   function clientProgress(d) {
     const value = Math.max(0, Math.min(100, d.progress || 0));
@@ -223,6 +306,7 @@
         h("div", { class: "iv-ring", style: { "--p": `${value * 3.6}deg` } }, h("strong", { text: pct(value) })),
         h("div", {}, [h("h2", { text: "Avancement du chantier" }), d.project.startDate ? h("p", { class: "iv-muted", text: `Démarré le ${dateFr(d.project.startDate)}` }) : null]),
       ]),
+      receptionCard(d),
       h("article", { class: "iv-card" }, [h("h2", { text: "Par lot" }), ...d.lots.map((lot) => h("div", { class: "iv-lotline" }, bar(lot.progress, lot.name)))]),
       d.visits.length ? h("article", { class: "iv-card" }, [
         h("h2", { text: "Comptes rendus de visite" }),
