@@ -228,7 +228,7 @@ test("contrat ST : signature à distance du ST, contre-signature du patron, anne
   const path = require("node:path");
   const zlib = require("node:zlib");
   const old = server.app.backups.read(backup.name);
-  const addedTables = ["st_assignments", "st_contracts", "payments", "outbound_messages", "reminders", "signature_requests", "job_runs"];
+  const addedTables = ["st_assignments", "st_contracts", "payments", "outbound_messages", "reminders", "signature_requests", "job_runs", "site_photos", "site_progress", "site_schedule", "site_schedule_history"];
   for (const table of addedTables) {
     delete old.tables[table];
     delete old.counts[table];

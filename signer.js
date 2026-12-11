@@ -226,7 +226,7 @@
         el("h1", { text: info.title }),
         info.subtitle ? el("p", { class: "doc-sub", text: info.subtitle }) : null,
         el("div", { class: "doc-meta" }, [
-          el("span", { class: "amount", text: info.amount || "" }),
+          info.amount ? el("span", { class: "amount", text: info.amount }) : null,
           el("span", { class: "muted", text: `Pour ${info.signerName}` }),
         ]),
         el("p", { class: "muted small", text: `Lien valable jusqu'au ${date(info.expiresAt)}.` }),

@@ -414,3 +414,10 @@ fieldset.choice legend { font-size: 12px; font-weight: 680; color: var(--muted);
   .proposal { flex-direction: column; align-items: stretch; }
   .reminder-list li { flex-direction: column; gap: 2px; }
 }
+
+/* Nova Prod : factures d'acompte à envoyer (palier d'avancement atteint sur le terrain) */
+.pay-to-invoice { margin-bottom: 18px; padding: 14px 16px; border: 1px solid #f1d38a; border-radius: 14px; background: #fffaf0; }
+.pay-to-invoice h3 { margin: 0 0 2px; font-size: 15px; }
+.pay-to-invoice > p { margin: 0 0 10px; }
+.pay-to-invoice .table-wrap { background: #fff; border-radius: 10px; }
+.pay-to-invoice .actions { display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }

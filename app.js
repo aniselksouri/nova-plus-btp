@@ -965,7 +965,8 @@ function renderLots() {
             <strong data-row-field="progress">${progress}%</strong>
             <span data-row-field="progressStatus">${progressInfo.label}</span>
           </div>
-          <input type="range" min="0" max="100" step="5" value="${progress}" data-lot-id="${lot.id}" data-lot-field="progress" aria-label="Avancement ${lot.name}" />
+          <input type="range" min="0" max="100" step="5" value="${progress}" data-lot-id="${lot.id}" data-lot-field="progress" aria-label="Avancement ${lot.name}" disabled title="L'avancement se met à jour sur le terrain, photo à l'appui." />
+          <a class="progress-terrain-link" href="/terrain.html#chantier/${encodeURIComponent(project.id)}">Mettre à jour sur le terrain</a>
         </div>
       </td>
       <td class="number">${money(lot.sale)}</td>
@@ -1515,6 +1516,66 @@ function renderBilling() {
   elements.billingSummary.textContent = `${money(pendingAmount)} à facturer`;
 }
 
+// Règle menuiserie (Nova Prod 2) : une ligne Menuiserie ne passe pas en commande tant que le client n'a pas
+// signé de plan menuiserie (signé depuis le terrain : fiche chantier → Docs → Faire signer).
+const joineryPlans = new Map();
+const isJoineryLine = (line) => /menuiser/i.test(String(line?.category || "").normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+async function loadJoineryPlan(projectId, { force = false } = {}) {
+  if (!force && joineryPlans.has(projectId)) return joineryPlans.get(projectId);
+  const pending = fetch(`/api/terrain/chantiers/${encodeURIComponent(projectId)}/menuiserie`, { credentials: "same-origin", cache: "no-store" })
+    .then((response) => (response.ok ? response.json() : { signed: false, error: true }))
+    .catch(() => ({ signed: false, error: true }));
+  joineryPlans.set(projectId, pending);
+  const plan = await pending;
+  joineryPlans.set(projectId, plan);
+  return plan;
+}
+
+function renderJoineryRule(project, orders) {
+  let note = document.querySelector("#joineryRule");
+  if (!orders.some(isJoineryLine)) {
+    note?.remove();
+    return;
+  }
+  if (!note) {
+    note = document.createElement("div");
+    note.id = "joineryRule";
+    elements.orderProjectContext.after(note);
+  }
+  const plan = joineryPlans.get(project.id);
+  if (!plan || typeof plan.then === "function") {
+    note.className = "joinery-rule";
+    note.textContent = "Vérification du plan menuiserie…";
+    if (!plan) loadJoineryPlan(project.id).then(() => activeProject()?.id === project.id && renderJoineryRule(project, orders));
+    return;
+  }
+  note.className = `joinery-rule ${plan.signed ? "ok" : "blocked"}`;
+  note.innerHTML = plan.signed
+    ? `<strong>Plan menuiserie signé</strong><span>« ${escapeHtml(plan.title)} », signé le ${escapeHtml(new Date(plan.signedAt).toLocaleDateString("fr-FR"))} : les lignes Menuiserie peuvent être commandées.</span>`
+    : `<strong>Plan menuiserie non signé</strong><span>Les lignes Menuiserie restent « À commander » tant que le client n'a pas signé le plan. ${plan.pending ? "Une demande de signature est en cours." : "Faites-le signer depuis le terrain : fiche chantier → Docs → Faire signer."}</span>`;
+}
+
+async function changeSupplyStatus(select) {
+  const project = activeProject();
+  const line = (project.supplyOrders || []).find((item) => item.id === select.dataset.supplyId);
+  if (line && isJoineryLine(line) && (line.status || "to_order") === "to_order" && select.value !== "to_order") {
+    select.disabled = true;
+    const plan = await loadJoineryPlan(project.id, { force: true });
+    select.disabled = false;
+    if (!plan.signed) {
+      select.value = line.status || "to_order";
+      renderOrders();
+      alert(plan.error
+        ? "Impossible de vérifier le plan menuiserie (connexion ?). La ligne reste « À commander » : réessayez dans un instant."
+        : "Plan menuiserie non signé : cette ligne Menuiserie ne peut pas passer en commande.\n\nFaites signer le plan au client depuis le terrain (fiche chantier → Docs → Faire signer), puis revenez ici.");
+      return;
+    }
+  }
+  updateSupplyOrderLine(select);
+  saveState();
+  renderOrders();
+}
+
 function renderOrders() {
   if (!elements.ordersList) return;
   const project = activeProject();
@@ -1544,6 +1605,7 @@ function renderOrders() {
     </div>
     <p>Les commandes importées, les prix modifiés et les statuts ci-dessous sont enregistrés uniquement sur ce chantier.</p>
   `;
+  renderJoineryRule(project, orders);
   elements.ordersDashboard.innerHTML = `
     <article>
       <span>Lignes</span>
@@ -3164,6 +3226,11 @@ function bindEvents() {
       updateSubcontractorField(event.target);
       renderLots();
       renderSubcontractors();
+      return;
+    }
+
+    if (event.target.matches("[data-supply-field='status']")) {
+      changeSupplyStatus(event.target);
       return;
     }
 

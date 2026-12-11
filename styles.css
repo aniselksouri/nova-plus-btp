@@ -3358,3 +3358,26 @@ td select:disabled {
 .st-budget { display: block; grid-column: 1 / -1; padding: 6px 8px; border-radius: 9px; background: #f6f7fb; font-size: 12px; font-weight: 650; line-height: 1.35; }
 .st-budget.ok { color: #12805c; }
 .st-budget.over { color: #c2410c; }
+
+/* Nova Prod : l'avancement des lots se saisit sur le terrain (photo à l'appui) ; le bureau le lit. */
+.progress-control input[type="range"]:disabled { cursor: default; opacity: 0.85; }
+.progress-terrain-link { display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 650; color: #5347ce; text-decoration: none; }
+.progress-terrain-link:hover { text-decoration: underline; }
+
+/* Règle menuiserie (Nova Prod 2) : plan signé requis avant de commander les lignes Menuiserie. */
+.joinery-rule {
+  display: grid;
+  gap: 3px;
+  margin: -4px 0 14px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid #e7dcc0;
+  background: #fff8e6;
+  color: #5b4a17;
+  font-size: 13px;
+}
+.joinery-rule strong { font-size: 13px; color: #3f330c; }
+.joinery-rule.blocked { border-color: #f1c7c0; background: #fff1ef; color: #7a2a1f; }
+.joinery-rule.blocked strong { color: #5c1a11; }
+.joinery-rule.ok { border-color: #c8e6d2; background: #effaf2; color: #1f5a33; }
+.joinery-rule.ok strong { color: #134024; }

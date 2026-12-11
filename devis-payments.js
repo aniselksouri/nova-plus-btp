@@ -149,7 +149,28 @@
       });
       refresh();
       const blocked = state.blocked;
+      // Nova Prod : un palier d'avancement atteint sur le terrain rend l'acompte suivant facturable.
+      const toInvoice = state.toInvoice || [];
+      const invoiceBlock = toInvoice.length
+        ? el("section", { class: "pay-to-invoice" }, [
+            el("h3", { text: `${toInvoice.length} facture${toInvoice.length > 1 ? "s" : ""} à envoyer` }),
+            el("p", { class: "muted small", text: "Palier d'avancement atteint ou PV de réception signé sur le chantier. Vérifiez les photos, puis envoyez la facture." }),
+            table(["Chantier", "Échéance", "Avancement", { text: "Montant TTC", class: "num" }, ""], toInvoice.map((step) => el("tr", {}, [
+              el("td", {}, [el("strong", { text: step.clientName }), el("span", { class: "sub", text: step.quoteNumber ? `Devis ${step.quoteNumber}` : "" })]),
+              el("td", {}, [step.label, el("span", { class: "sub", text: `${step.percent} % du devis` })]),
+              el("td", {}, step.reception
+                ? [badge("warn", `PV signé le ${dateFr(step.reception.receivedOn)}`), el("span", { class: "sub", text: step.reception.openReserves ? `${step.reception.openReserves} réserve(s) à lever` : "sans réserve en cours" })]
+                : [badge("warn", `${pct(step.siteProgress)} réalisé`), el("span", { class: "sub", text: `palier ${step.progressAt} %` })]),
+              el("td", { class: "num", text: money(step.amount) }),
+              el("td", { class: "actions" }, [
+                step.projectId ? el("a", { class: "secondary mini", href: `/terrain.html#chantier/${encodeURIComponent(step.projectId)}`, text: "Voir les photos" }) : null,
+                el("a", { class: "link", href: "/#facturation", text: "Facturer" }),
+              ]),
+            ])), "to-invoice"),
+          ])
+        : null;
       return [
+        invoiceBlock,
         state.week.length
           ? [
               table([state.canValidate ? "" : null, "Bénéficiaire", "Objet", "Échéance", { text: "Montant", class: "num" }].filter((h) => h !== null), rows, "week"),
@@ -178,7 +199,9 @@
         el("td", {}, [step.label, el("span", { class: "sub", text: `${step.percent} % · ${step.source}${step.invoiced ? " · facture envoyée" : ""}` })]),
         el("td", { class: "nowrap", text: step.dueOn ? dateFr(step.dueOn) : "À fixer" }),
         el("td", { class: "num", text: money(step.amount) }),
-        el("td", {}, step.status === "paid" ? badge("ok", `Encaissée le ${dateFr(step.paidOn)}`) : step.status === "late" ? badge("bad", `En retard · ${step.lateDays} j`) : badge("info", "À encaisser")),
+        el("td", {}, step.status === "paid" ? badge("ok", `Encaissée le ${dateFr(step.paidOn)}`)
+          : step.toInvoice ? badge("warn", step.reception ? "À facturer · PV de réception signé" : `À facturer · palier ${step.progressAt} % atteint`)
+          : step.status === "late" ? badge("bad", `En retard · ${step.lateDays} j`) : badge("info", "À encaisser")),
         el("td", { class: "actions" }, step.status === "paid"
           ? state.canRecord ? el("button", { class: "link", type: "button", text: "Annuler", onclick: () => cancelSheet(step.paymentId, `Encaissement ${step.label} · ${d.clientName}`, reload) }) : null
           : state.canRecord ? el("button", { class: "secondary mini", type: "button", text: "Encaissé", onclick: () => recordClient(d, step) }) : null),
@@ -236,6 +259,7 @@
       fill(statsBox,
         stat("À encaisser", money(t.toCollect), t.late ? `dont ${money(t.late)} en retard` : "aucun retard", t.late ? "bad" : ""),
         stat("À payer cette semaine", money(t.thisWeek), `d'ici le ${dateFr(state.weekEnd)}`, t.thisWeek ? "warn" : "ok"),
+        t.toInvoice ? stat("Factures à envoyer", String(t.toInvoice), "palier d'avancement atteint", "warn") : null,
         stat("Paiements ST bloqués", String(t.blocked), "contrat, documents, PV ou encaissement", t.blocked ? "bad" : "ok"),
         state.canSeeCommissions ? stat("Commissions à verser", money(t.commissionsDue), "au prorata de l'encaissé") : null,
       );
