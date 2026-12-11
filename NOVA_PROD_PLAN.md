@@ -99,8 +99,8 @@ Sources : cahier Nova Prod d'Otar (30/09/2026) et cahier Nova+ (§ 7, § 11).
 - Avancement par paliers avec photo → Paiements.
 - Galerie photo avec annotation (flèche, cercle, texte). ✅ (11/12/2026, dans les visites : la photo d'origine n'est jamais retouchée, la version annotée est un fichier à part)
 - **Compte rendu de visite** (socle Archireport) : observations attribuées aux lots et aux ST, PDF envoyé au client et aux ST. ✅ (11/12/2026 : onglet « Visites », niveaux Constat / À faire / Urgent, clôture = PDF figé, envoi Brevo au client (adresse du dossier du devis) et aux ST des lots observés ; observation retirée d'un brouillon = marquée, jamais effacée ; migration 016, tables site_visits et site_visit_items dans la sauvegarde)
-- Fil de messages.
-- Liens ST et client.
+- Fil de messages. ✅ (11/12/2026 : onglet « Messages », un seul fil, audience Client / Équipe / Interne choisie à l'envoi, « Interne » par défaut ; photo jointe ou « Commenter dans le fil » depuis la galerie ; réponses qui ne s'adressent jamais à plus de monde que l'original ; case « à faire » ; non-lus par personne ; aucun message effacé ; migration 017)
+- Liens ST et client (ils filtreront le fil : Équipe pour les ST, Client pour le client).
 
 **Prod 2 — Valider et clôturer**
 - « Faire signer » depuis le terrain (moteur Nova+), règle menuiserie.

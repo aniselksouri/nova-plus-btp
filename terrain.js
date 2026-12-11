@@ -3,7 +3,7 @@
 // Nova Prod — le chantier sur le terrain (téléphone d'abord).
 // « Mes chantiers » → fiche chantier : Avancement (paliers de 25 %, photo obligatoire), Planning des lots
 // et des ST (dates, confirmation, décalage de la suite, alertes), Visites (compte rendu PDF, photos
-// annotées), Photos, Documents.
+// annotées), Messages (un seul fil, une audience par message), Photos, Documents.
 // L'interface est construite avec textContent (jamais de HTML venu des données).
 
 (() => {
@@ -193,6 +193,7 @@
         c.status ? h("span", { class: `tr-chip ${c.status === "En cours" ? "live" : ""}`, text: c.status }) : null,
         h("span", { text: `${c.lots} lot${c.lots > 1 ? "s" : ""}` }),
         h("span", { text: c.photos ? `${c.photos} photo${c.photos > 1 ? "s" : ""}` : "Aucune photo" }),
+        c.unread ? h("span", { class: "tr-chip unread", text: `${c.unread} message${c.unread > 1 ? "s" : ""}` }) : null,
       ]),
     ]);
   }
@@ -218,11 +219,12 @@
       ["avancement", "Avancement", 0],
       ["planning", "Planning", 0],
       ["visites", "Visites", d.visits],
+      ["messages", "Messages", d.messagesUnread],
       ["photos", "Photos", d.photos.length],
       ["documents", "Docs", d.documents.length],
     ];
     const base = `#chantier/${encodeURIComponent(d.project.id)}`;
-    const content = { avancement: lotsView, planning: planningView, visites: visitsView, photos: photosView, documents: documentsView }[tab] || lotsView;
+    const content = { avancement: lotsView, planning: planningView, visites: visitsView, messages: messagesView, photos: photosView, documents: documentsView }[tab] || lotsView;
     fill(root,
       h("header", { class: "tr-head" }, [
         h("a", { class: "tr-back", href: "#", "aria-label": "Retour à mes chantiers" }, "‹ Chantiers"),
@@ -238,10 +240,10 @@
       ]),
       // Seuls les onglets restent fixés en haut : sur téléphone, l'écran reste au contenu.
       h("nav", { class: "tr-tabs", "aria-label": "Rubriques du chantier" }, tabs.map(([key, label, count]) =>
-        h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { text: String(count) }) : null]))),
+        h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { class: key === "messages" ? "unread" : null, text: String(count) }) : null]))),
       h("section", { class: "tr-content" }, content(d)),
       d.canWrite && tab === "visites" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Commencer une visite", onclick: newVisit }, [h("span", { "aria-hidden": "true", text: "+" }), "Visite"]) : null,
-      d.canWrite && !["planning", "visites"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
+      d.canWrite && !["planning", "visites", "messages"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
     );
   }
 
@@ -565,6 +567,184 @@
         if (!location.hash.endsWith("/photos")) history.replaceState(null, "", `#chantier/${encodeURIComponent(current.project.id)}/photos`);
       },
     });
+  }
+
+  // ---------- Messages : un seul fil par chantier ----------
+  // Chaque message a son audience (client, équipe, interne), choisie à l'envoi ; « Interne » par défaut,
+  // pour qu'aucune note ne parte au client par erreur.
+  const AUDIENCE = {
+    internal: { label: "Interne", who: "Visible par l'entreprise seule" },
+    team: { label: "Équipe", who: "Visible par l'entreprise et les sous-traitants" },
+    client: { label: "Client", who: "Visible par le client et l'entreprise" },
+  };
+  const FILTERS = [["all", "Tout"], ["client", "Client"], ["team", "Équipe"], ["internal", "Interne"], ["tasks", "À faire"]];
+  const msg = { filter: "all", audience: "internal", replyTo: null, photo: null, gallery: null, task: false, draft: "", data: null, box: null, projectId: null };
+  const timeFr = (value) => new Date(value).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+  function messagesView(d) {
+    if (msg.projectId !== d.project.id) Object.assign(msg, { filter: "all", audience: "internal", replyTo: null, photo: null, gallery: null, task: false, draft: "", projectId: d.project.id });
+    msg.box = h("div", { class: "tr-thread-wrap" }, h("p", { class: "tr-loading", text: "Chargement du fil…" }));
+    loadMessages(true);
+    return msg.box;
+  }
+
+  async function loadMessages(scroll = false) {
+    try {
+      msg.data = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/messages`);
+      drawMessages();
+      if (scroll) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
+      const badge = document.querySelector('.tr-tabs a.active span');
+      if (badge && current.messagesUnread) badge.remove();
+      current.messagesUnread = 0;
+    } catch (failure) {
+      fill(msg.box, h("p", { class: "tr-empty", text: failure.message }));
+    }
+  }
+
+  function drawMessages() {
+    const { messages, truncated } = msg.data;
+    const openTasks = messages.filter((m) => m.task && !m.task.done).length;
+    const shown = messages.filter((m) => msg.filter === "all" || (msg.filter === "tasks" ? m.task && !m.task.done : m.audience === msg.filter));
+    const days = [];
+    for (const m of shown) {
+      const key = dayKey(m.at);
+      if (!days.length || days[days.length - 1].key !== key) days.push({ key, items: [] });
+      days[days.length - 1].items.push(m);
+    }
+    fill(msg.box,
+      h("div", { class: "tr-filters", role: "group", "aria-label": "Filtrer le fil" }, FILTERS.map(([key, label]) => h("button", {
+        type: "button", class: "tr-filter", "aria-pressed": String(msg.filter === key),
+        onclick: () => ((msg.filter = key), drawMessages()),
+      }, [label, key === "tasks" && openTasks ? h("span", { text: String(openTasks) }) : null]))),
+      truncated ? h("p", { class: "tr-field-hint", text: "Seuls les 300 derniers messages sont affichés." }) : null,
+      shown.length
+        ? h("ol", { class: "tr-thread" }, days.map((day) => [h("li", { class: "tr-thread-day", text: day.key }), ...day.items.map(bubble)]))
+        : h("div", { class: "tr-empty-block" }, [
+            h("strong", { text: msg.filter === "all" ? "Aucun message" : msg.filter === "tasks" ? "Rien à faire" : `Aucun message ${AUDIENCE[msg.filter].label.toLowerCase()}` }),
+            h("p", { text: msg.filter === "all" ? "Le fil du chantier : une info à l'équipe, une réponse au client, une note interne. Choisissez qui voit chaque message." : "Changez de filtre pour voir les autres messages." }),
+          ]),
+      msg.data.canPost ? composer() : null,
+    );
+  }
+
+  function bubble(m) {
+    const mine = m.authorId === msg.data.me;
+    return h("li", { class: `tr-msg ${mine ? "mine" : ""} ${m.audience}`, id: `msg-${m.id}` }, [
+      h("div", { class: "tr-msg-head" }, [
+        h("strong", { text: mine ? "Vous" : m.author || "Nova+" }),
+        h("span", { text: timeFr(m.at) }),
+        h("span", { class: `tr-aud ${m.audience}`, text: AUDIENCE[m.audience].label }),
+      ]),
+      m.replyTo ? h("a", { class: "tr-msg-quote", href: `#msg-${m.replyTo.id}`, onclick: (event) => { event.preventDefault(); document.getElementById(`msg-${m.replyTo.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); } }, [
+        h("strong", { text: m.replyTo.author || "Message" }), ` ${m.replyTo.body || (m.replyTo.hasPhoto ? "Photo" : "")}`,
+      ]) : null,
+      m.photo ? h("button", { type: "button", class: "tr-msg-photo", style: { backgroundImage: `url("${m.photo.url}")` }, "aria-label": "Voir la photo", onclick: () => viewer({ url: m.photo.url, caption: m.body, lotName: m.photo.lotName, by: m.author, at: m.at, internal: m.photo.internal }) }) : null,
+      m.body ? h("p", { class: "tr-msg-body", text: m.body }) : null,
+      m.task ? h("label", { class: `tr-msg-task ${m.task.done ? "done" : ""}` }, [
+        h("input", { type: "checkbox", checked: m.task.done, onchange: (event) => toggleTask(m, event.target.checked) }),
+        h("span", { text: m.task.done ? `Fait${m.task.doneBy ? ` par ${m.task.doneBy}` : ""} · ${dateFr(m.task.doneAt, true)}` : "À faire" }),
+      ]) : null,
+      msg.data.canPost ? h("button", { type: "button", class: "tr-link", text: "Répondre", onclick: () => startReply(m) }) : null,
+    ]);
+  }
+
+  async function toggleTask(m, done) {
+    try {
+      const fresh = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/messages/${m.id}/tache`, { method: "POST", body: { done } });
+      Object.assign(m, fresh);
+      drawMessages();
+      toast(done ? "Tâche faite." : "Tâche rouverte.");
+    } catch (failure) {
+      toast(failure.message, "error");
+      drawMessages();
+    }
+  }
+
+  function startReply(m) {
+    msg.replyTo = m;
+    // La réponse garde l'audience d'origine (une note interne reste interne).
+    msg.audience = m.audience;
+    drawMessages();
+    document.querySelector(".tr-composer textarea")?.focus();
+  }
+
+  function composer() {
+    const parent = msg.replyTo;
+    const allowed = parent ? (parent.audience === "internal" ? ["internal"] : [parent.audience, "internal"]) : ["internal", "team", "client"];
+    if (!allowed.includes(msg.audience)) msg.audience = allowed[0];
+    const textarea = h("textarea", { rows: 1, maxlength: 4000, placeholder: `Message ${AUDIENCE[msg.audience].label.toLowerCase()}…`, "aria-label": "Message" });
+    textarea.value = msg.draft;
+    textarea.addEventListener("input", () => {
+      msg.draft = textarea.value;
+      textarea.style.height = "auto";
+      textarea.style.height = `${Math.min(160, textarea.scrollHeight)}px`;
+    });
+    const send = h("button", { type: "submit", class: "tr-btn primary tr-send", text: "Envoyer" });
+    const attachment = msg.photo || msg.gallery;
+    const form = h("form", { class: `tr-composer ${msg.audience}` }, [
+      parent ? h("div", { class: "tr-composer-reply" }, [
+        h("span", {}, [h("strong", { text: `Réponse à ${parent.authorId === msg.data.me ? "vous" : parent.author || "ce message"}` }), ` ${parent.body.slice(0, 80) || "Photo"}`]),
+        h("button", { type: "button", class: "tr-notice-close", "aria-label": "Annuler la réponse", text: "×", onclick: () => ((msg.replyTo = null), drawMessages()) }),
+      ]) : null,
+      h("div", { class: "tr-seg tr-aud-seg", role: "radiogroup", "aria-label": "Qui voit ce message" }, allowed.map((key) => h("button", {
+        type: "button", role: "radio", class: `tr-aud ${key}`, "aria-checked": String(key === msg.audience), text: AUDIENCE[key].label,
+        onclick: () => ((msg.audience = key), drawMessages()),
+      }))),
+      h("p", { class: "tr-composer-who", text: AUDIENCE[msg.audience].who }),
+      attachment ? h("div", { class: "tr-composer-photo" }, [
+        h("span", { class: "tr-thumb", style: { backgroundImage: `url("${msg.photo ? msg.photo.dataUrl : msg.gallery.url}")` }, "aria-hidden": "true" }),
+        h("span", { text: msg.photo ? "Nouvelle photo" : "Photo de la galerie" }),
+        h("button", { type: "button", class: "tr-link", text: "Retirer", onclick: () => ((msg.photo = null), (msg.gallery = null), drawMessages()) }),
+      ]) : null,
+      h("div", { class: "tr-composer-row" }, [
+        h("label", { class: "tr-icon-btn", "aria-label": "Joindre une photo" }, [
+          h("input", { type: "file", accept: "image/*", capture: "environment", class: "tr-visually-hidden", onchange: async (event) => {
+            try {
+              msg.photo = await readPhoto(event.target.files[0]);
+              msg.gallery = null;
+              drawMessages();
+            } catch (failure) {
+              toast(failure.message, "error");
+            }
+          } }),
+          h("span", { "aria-hidden": "true", text: "📷" }),
+        ]),
+        textarea,
+        send,
+      ]),
+      h("label", { class: "tr-check small" }, [
+        h("input", { type: "checkbox", checked: msg.task, onchange: (event) => (msg.task = event.target.checked) }),
+        h("span", { text: "À faire (devient une tâche à cocher)" }),
+      ]),
+    ]);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!textarea.value.trim() && !attachment) return toast("Écrivez un message ou ajoutez une photo.", "error");
+      send.disabled = true;
+      try {
+        await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/messages`, {
+          method: "POST",
+          body: {
+            audience: msg.audience, body: textarea.value, isTask: msg.task, replyTo: msg.replyTo?.id ?? null,
+            ...(msg.photo ? { photo: msg.photo } : {}), ...(msg.gallery ? { photoId: msg.gallery.id } : {}),
+          },
+        });
+        Object.assign(msg, { replyTo: null, photo: null, gallery: null, task: false, draft: "" });
+        if (msg.filter !== "all" && msg.filter !== msg.audience) msg.filter = "all";
+        await loadMessages(true);
+      } catch (failure) {
+        toast(failure.message, "error");
+        send.disabled = false;
+      }
+    });
+    return form;
+  }
+
+  // Depuis la visionneuse : commenter une photo de la galerie dans le fil.
+  function commentPhoto(photo) {
+    msg.projectId = current.project.id;
+    Object.assign(msg, { filter: "all", replyTo: null, photo: null, gallery: { id: photo.id, url: photo.url }, audience: photo.internal ? "internal" : msg.audience });
+    location.hash = `#chantier/${encodeURIComponent(current.project.id)}/messages`;
   }
 
   // ---------- Visites : compte rendu (socle Archireport) ----------
@@ -982,6 +1162,7 @@
         h("strong", { text: photo.caption || photo.lotName || "Photo du chantier" }),
         h("span", { text: [photo.lotName && photo.caption ? photo.lotName : null, photo.by, dateFr(photo.at, true), photo.internal ? "interne" : null].filter(Boolean).join(" · ") }),
         photo.note ? h("span", { text: photo.note }) : null,
+        photo.id && current?.project ? h("button", { type: "button", class: "tr-btn primary tr-viewer-action", text: "Commenter dans le fil", onclick: () => (close(), commentPhoto(photo)) }) : null,
       ]),
     ]);
     document.body.append(box);
@@ -991,7 +1172,7 @@
 
   // ---------- Routage ----------
   async function route() {
-    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|visites|photos|documents))?$/);
+    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|visites|messages|photos|documents))?$/);
     const visit = location.hash.match(/^#chantier\/([^/]+)\/visites\/(\d+)$/);
     try {
       if (visit) await renderVisit(decodeURIComponent(visit[1]), visit[2]);
