@@ -216,7 +216,7 @@
     const d = current;
     document.title = `${d.project.name} · Terrain`;
     const tabs = [
-      ["avancement", "Avancement", 0],
+      ["avancement", "Avancement", d.claims?.length || 0],
       ["planning", "Planning", 0],
       ["visites", "Visites", d.visits],
       ["messages", "Messages", d.messagesUnread],
@@ -237,10 +237,11 @@
         ]),
         h("div", { class: "tr-bar", role: "img", "aria-label": `Avancement global ${pct(d.progress)}` }, h("span", { style: { width: `${Math.min(100, d.progress)}%` } })),
         h("p", { class: "tr-bar-note", text: `Avancement global ${pct(d.progress)} · pondéré par le montant des lots` }),
+        d.canInvite ? h("button", { type: "button", class: "tr-share", onclick: linksSheet }, [h("span", { "aria-hidden": "true", text: "🔗" }), "Accès ST et client"]) : null,
       ]),
       // Seuls les onglets restent fixés en haut : sur téléphone, l'écran reste au contenu.
       h("nav", { class: "tr-tabs", "aria-label": "Rubriques du chantier" }, tabs.map(([key, label, count]) =>
-        h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { class: key === "messages" ? "unread" : null, text: String(count) }) : null]))),
+        h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { class: key === "messages" || key === "avancement" ? "unread" : null, text: String(count) }) : null]))),
       h("section", { class: "tr-content" }, content(d)),
       d.canWrite && tab === "visites" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Commencer une visite", onclick: newVisit }, [h("span", { "aria-hidden": "true", text: "+" }), "Visite"]) : null,
       d.canWrite && !["planning", "visites", "messages"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
@@ -271,6 +272,7 @@
               h("span", {}, [h("strong", { text: `${last.percent} % le ${dateFr(last.at, true)}` }), h("span", { text: [last.by, last.note].filter(Boolean).join(" · ") || "Photo à l'appui" })]),
             ])
           : h("p", { class: "tr-lot-hint", text: lot.progress > 0 ? "Valeur reprise du bureau, pas encore de photo terrain." : "Pas encore commencé." }),
+        ...(d.claims || []).filter((claim) => claim.lotId === lot.id).map((claim) => claimBlock(claim, d.canWrite)),
       ]);
     }));
   }
@@ -569,6 +571,156 @@
     });
   }
 
+  // ---------- Accès ST et client (liens personnels) ----------
+  // Un lien par personne ; le lien complet n'est montré qu'à la création (seule son empreinte est gardée).
+  function linksSheet() {
+    const body = h("div", { class: "tr-links" }, h("p", { class: "tr-loading", text: "Chargement…" }));
+    sheet({
+      title: "Accès ST et client",
+      intro: "Chacun ouvre la fiche du chantier par un lien personnel, sans compte : le ST voit ses lots, ses dates et le fil Équipe ; le client l'avancement, les photos visibles et le fil Client. Jamais un prix ni une note interne.",
+      body, submitLabel: "Terminé", onSubmit: () => true,
+    });
+    const load = async () => {
+      try {
+        drawLinks(body, await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/liens`), load);
+      } catch (failure) {
+        fill(body, h("p", { class: "tr-sheet-error", text: failure.message }));
+      }
+    };
+    load();
+  }
+
+  function drawLinks(box, data, reload) {
+    const status = (link) => {
+      if (!link) return "Aucun lien";
+      const seen = link.lastSeenAt ? `ouvert le ${dateFr(link.lastSeenAt, true)}` : "jamais ouvert";
+      return `Lien actif · ${seen}`;
+    };
+    const activeFor = (kind, key) => data.links.find((link) => link.kind === kind && link.status === "active" && (kind === "client" || link.subcontractorKey === key));
+    const people = [
+      { kind: "client", key: null, name: data.client.name, sub: "Client", email: data.client.email },
+      ...data.subcontractors.map((st) => ({ kind: "st", key: st.key, name: st.name, sub: `ST · ${st.lots.join(", ")}`, email: st.email })),
+    ];
+    fill(box,
+      h("ul", { class: "tr-link-list" }, people.map((person) => {
+        const link = activeFor(person.kind, person.key);
+        const row = h("li", { class: `tr-link-row ${link ? "on" : ""}` });
+        const draw = () => fill(row,
+          h("div", { class: "tr-link-main" }, [
+            h("strong", { text: person.name }),
+            h("span", { text: person.sub }),
+            h("span", { class: "tr-link-status", text: status(link) }),
+          ]),
+          h("div", { class: "tr-link-actions" }, [
+            h("button", { type: "button", class: "tr-btn small primary", text: link ? "Nouveau lien" : "Créer le lien", onclick: () => askCreate(row, person, data, reload) }),
+            link ? h("button", { type: "button", class: "tr-btn small ghost", text: "Désactiver", onclick: () => revokeLink(link, reload) }) : null,
+          ]),
+        );
+        draw();
+        return row;
+      })),
+      data.subcontractors.length ? null : h("p", { class: "tr-field-hint", text: "Aucun sous-traitant sur les lots de ce chantier." }),
+    );
+  }
+
+  function askCreate(row, person, data, reload) {
+    const email = h("input", { type: "email", value: person.email || "", placeholder: "adresse e-mail", autocomplete: "off", "aria-label": `E-mail de ${person.name}` });
+    const create = async (send) => {
+      try {
+        const result = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/liens`, {
+          method: "POST", body: { kind: person.kind, subcontractorKey: person.key, email: email.value, send },
+        });
+        showLink(row, person, result, reload);
+      } catch (failure) {
+        toast(failure.message, "error");
+      }
+    };
+    fill(row,
+      h("div", { class: "tr-link-main" }, [h("strong", { text: person.name }), h("span", { text: "Un lien déjà donné à cette personne sera désactivé." })]),
+      data.emailReady ? h("label", { class: "tr-field" }, ["E-mail", email]) : null,
+      h("div", { class: "tr-link-actions" }, [
+        data.emailReady ? h("button", { type: "button", class: "tr-btn small primary", text: "Créer et envoyer", onclick: () => create(true) }) : null,
+        h("button", { type: "button", class: `tr-btn small ${data.emailReady ? "ghost" : "primary"}`, text: data.emailReady ? "Créer sans envoyer" : "Créer le lien", onclick: () => create(false) }),
+      ]),
+    );
+  }
+
+  function showLink(row, person, result, reload) {
+    const field = h("input", { type: "text", readonly: true, value: result.url, "aria-label": "Lien personnel", onfocus: (event) => event.target.select() });
+    const share = async () => {
+      try {
+        await navigator.share({ title: current.project.name, text: `Suivi du chantier ${current.project.name}`, url: result.url });
+      } catch {
+        /* partage annulé */
+      }
+    };
+    const copy = async () => {
+      try {
+        await navigator.clipboard.writeText(result.url);
+        toast("Lien copié.");
+      } catch {
+        field.select();
+        toast("Sélectionnez le lien et copiez-le.", "error");
+      }
+    };
+    fill(row,
+      h("div", { class: "tr-link-main" }, [
+        h("strong", { text: person.name }),
+        result.sent ? h("span", { class: result.sent.ok ? "tr-link-ok" : "tr-link-ko", text: result.sent.ok ? `Envoyé à ${result.sent.to}${result.sent.simulated ? " (simulé)" : ""}` : `E-mail non envoyé : ${result.sent.error}` }) : null,
+        h("span", { text: "Copiez ou partagez-le maintenant : il ne sera plus affiché." }),
+      ]),
+      field,
+      h("div", { class: "tr-link-actions" }, [
+        navigator.share ? h("button", { type: "button", class: "tr-btn small primary", text: "Partager", onclick: share }) : null,
+        h("button", { type: "button", class: `tr-btn small ${navigator.share ? "ghost" : "primary"}`, text: "Copier", onclick: copy }),
+        h("button", { type: "button", class: "tr-btn small ghost", text: "OK", onclick: reload }),
+      ]),
+    );
+  }
+
+  async function revokeLink(link, reload) {
+    if (!window.confirm(`Désactiver le lien de ${link.name} ? Il ne pourra plus ouvrir le chantier.`)) return;
+    try {
+      await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/liens/${link.id}/revoquer`, { method: "POST", body: {} });
+      toast("Lien désactivé.");
+      reload();
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  // ---------- Avancement déclaré par un ST : à valider ----------
+  function claimBlock(claim, canWrite) {
+    return h("div", { class: "tr-claim" }, [
+      h("button", { type: "button", class: "tr-thumb", style: { backgroundImage: `url("${claim.photoUrl}")` }, "aria-label": "Voir la photo", onclick: () => viewer({ url: claim.photoUrl, caption: `${claim.lotName} : ${claim.percent} % déclaré`, by: claim.by, at: claim.at, note: claim.note }) }),
+      h("div", { class: "tr-claim-main" }, [
+        h("strong", { text: `${claim.by} déclare ${claim.percent} %` }),
+        h("span", { text: [dateFr(claim.at, true), claim.note].filter(Boolean).join(" · ") }),
+        canWrite ? h("div", { class: "tr-claim-actions" }, [
+          h("button", { type: "button", class: "tr-btn small primary", text: "Valider", onclick: () => decideClaim(claim, true) }),
+          h("button", { type: "button", class: "tr-btn small ghost", text: "Refuser", onclick: () => decideClaim(claim, false) }),
+        ]) : h("span", { text: "En attente du chargé de projet." }),
+      ]),
+    ]);
+  }
+
+  function decideClaim(claim, accept) {
+    const note = h("textarea", { rows: 2, maxlength: 300, placeholder: accept ? "Commentaire (facultatif)" : "Ce qu'il reste à faire, visible par le ST" });
+    sheet({
+      title: accept ? `Valider ${claim.percent} % ?` : "Refuser la déclaration ?",
+      intro: accept
+        ? `${claim.lotName} passera à ${claim.percent} %, avec la photo du ST. Comme pour votre propre saisie, un palier peut déclencher une facture d'acompte dans Paiements.`
+        : `${claim.lotName} reste à son avancement actuel. Le ST voit votre motif.`,
+      body: h("label", { class: "tr-field" }, [accept ? "Commentaire" : "Motif", note]),
+      submitLabel: accept ? "Valider" : "Refuser",
+      onSubmit: async () => {
+        await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/declarations/${claim.id}/${accept ? "valider" : "refuser"}`, { method: "POST", body: { note: note.value } });
+        toast(accept ? "Avancement validé." : "Déclaration refusée.");
+        await renderDetail(current.project.id, "avancement");
+      },
+    });
+  }
+
   // ---------- Messages : un seul fil par chantier ----------
   // Chaque message a son audience (client, équipe, interne), choisie à l'envoi ; « Interne » par défaut,
   // pour qu'aucune note ne parte au client par erreur.
@@ -632,6 +784,7 @@
     return h("li", { class: `tr-msg ${mine ? "mine" : ""} ${m.audience}`, id: `msg-${m.id}` }, [
       h("div", { class: "tr-msg-head" }, [
         h("strong", { text: mine ? "Vous" : m.author || "Nova+" }),
+        m.guest ? h("span", { class: "tr-guest", text: m.guest === "st" ? "ST · lien" : "Client · lien" }) : null,
         h("span", { text: timeFr(m.at) }),
         h("span", { class: `tr-aud ${m.audience}`, text: AUDIENCE[m.audience].label }),
       ]),
