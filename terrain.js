@@ -222,7 +222,7 @@
       ["reception", "Réception", d.reception ? d.reception.declared || d.reception.open : 0],
       ["messages", "Messages", d.messagesUnread],
       ["photos", "Photos", d.photos.length],
-      ["documents", "Docs", d.documents.length],
+      ["documents", "Docs", d.documents.length + (d.signatures?.total || 0)],
     ];
     const base = `#chantier/${encodeURIComponent(d.project.id)}`;
     const content = { avancement: lotsView, planning: planningView, visites: visitsView, reception: receptionView, messages: messagesView, photos: photosView, documents: documentsView }[tab] || lotsView;
@@ -246,7 +246,8 @@
         h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { class: key === "messages" || key === "avancement" || (key === "reception" && d.reception?.declared) ? "unread" : null, text: String(count) }) : null]))),
       h("section", { class: "tr-content" }, content(d)),
       d.canWrite && tab === "visites" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Commencer une visite", onclick: newVisit }, [h("span", { "aria-hidden": "true", text: "+" }), "Visite"]) : null,
-      d.canWrite && !["planning", "visites", "messages", "reception"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
+      d.canWrite && tab === "documents" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Faire signer un document", onclick: () => (sigData ? signSheet() : toast("Chargement des documents…")) }, [h("span", { "aria-hidden": "true", text: "+" }), "Faire signer"]) : null,
+      d.canWrite && !["planning", "visites", "messages", "reception", "documents"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
     );
     // Onglet actif toujours visible sur téléphone (la barre défile à l'horizontale).
     const nav = root.querySelector(".tr-tabs");
@@ -308,13 +309,206 @@
     ]));
   }
 
+  // ---------- Documents et « Faire signer » (Prod 2) ----------
+  // Le bureau range les documents ; le terrain les fait signer au client par le moteur de signature Nova+
+  // (lien personnel, code à usage unique, signature à main levée), à distance ou sur ce téléphone.
+  let sigData = null;
+  let docBox = null;
+  const sigUrl = (suffix = "") => `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/signatures${suffix}`;
+  const signable = (file) => /pdf|jpe?g|png/i.test(`${file.type} ${file.name}`);
+
   function documentsView(d) {
-    if (!d.documents.length) return h("p", { class: "tr-empty", text: "Aucun document rangé sur ce chantier. Le bureau les ajoute depuis Documents chantier." });
-    return h("ul", { class: "tr-docs" }, d.documents.flatMap((doc) => doc.files.map((file) =>
-      h("li", {}, h("a", { href: file.url, target: "_blank", rel: "noopener", class: "tr-doc" }, [
-        h("span", { class: "tr-doc-icon", "aria-hidden": "true", text: /pdf/i.test(file.type || file.name) ? "PDF" : "DOC" }),
-        h("span", {}, [h("strong", { text: doc.label || file.name }), h("span", { text: [doc.category, doc.uploadedAt && dateFr(doc.uploadedAt)].filter(Boolean).join(" · ") })]),
-      ])))));
+    docBox = h("div", { class: "tr-sigs" }, h("p", { class: "tr-loading", text: "Chargement des documents…" }));
+    reloadSignatures(d);
+    return docBox;
+  }
+
+  async function reloadSignatures(d = current) {
+    try {
+      sigData = await api(sigUrl());
+      drawDocuments(d);
+    } catch (failure) {
+      fill(docBox, h("p", { class: "tr-empty", text: failure.message }));
+    }
+  }
+
+  function drawDocuments(d) {
+    const docs = sigData.documents;
+    const live = docs.filter((doc) => doc.status !== "cancelled");
+    const cancelled = docs.filter((doc) => doc.status === "cancelled");
+    fill(docBox,
+      sigData.joinery && (sigData.joinery.signed || sigData.joinery.pending || d.lots.some((lot) => /menuiser/i.test(lot.name.normalize("NFD").replace(/[̀-ͯ]/g, ""))))
+        ? h("p", { class: `tr-joinery ${sigData.joinery.signed ? "ok" : "warn"}`, text: sigData.joinery.signed
+          ? `Plan menuiserie signé le ${dateFr(sigData.joinery.signedAt)} : le bureau peut commander les menuiseries.`
+          : "Plan menuiserie pas encore signé : le bureau ne peut pas commander les menuiseries." })
+        : null,
+      live.length ? h("section", {}, [
+        h("h2", { class: "tr-section-title", text: "Faire signer" }),
+        h("ul", { class: "tr-sig-list" }, live.map((doc) => sigCard(doc))),
+      ]) : null,
+      h("h2", { class: "tr-section-title", text: "Documents du chantier" }),
+      d.documents.length
+        ? h("ul", { class: "tr-docs" }, d.documents.flatMap((doc) => doc.files.map((file) => h("li", { class: "tr-doc-row" }, [
+          h("a", { href: file.url, target: "_blank", rel: "noopener", class: "tr-doc" }, [
+            h("span", { class: "tr-doc-icon", "aria-hidden": "true", text: /pdf/i.test(file.type || file.name) ? "PDF" : "DOC" }),
+            h("span", {}, [h("strong", { text: doc.label || file.name }), h("span", { text: [doc.category, doc.uploadedAt && dateFr(doc.uploadedAt)].filter(Boolean).join(" · ") })]),
+          ]),
+          sigData.canWrite && signable(file) ? h("button", { type: "button", class: "tr-btn ghost small", text: "Faire signer", onclick: () => signSheet({ bureauFile: file.url, title: doc.label || file.name.replace(/\.[a-z0-9]+$/i, "") }) }) : null,
+        ]))))
+        : h("p", { class: "tr-empty", text: "Aucun document rangé par le bureau sur ce chantier." }),
+      cancelled.length ? h("details", { class: "tr-sig-cancelled" }, [
+        h("summary", { text: `${cancelled.length} demande${cancelled.length > 1 ? "s" : ""} annulée${cancelled.length > 1 ? "s" : ""}` }),
+        h("ul", { class: "tr-sig-list" }, cancelled.map((doc) => sigCard(doc))),
+      ]) : null,
+    );
+  }
+
+  function sigCard(doc) {
+    const tone = { sent: "todo", signed: "lifted", cancelled: "" }[doc.status];
+    const link = doc.link;
+    const meta = doc.status === "signed"
+      ? `Signé par ${doc.signerName} le ${dateFr(doc.signedAt, true)}`
+      : doc.status === "cancelled"
+        ? `Annulé le ${dateFr(doc.cancelledAt, true)}`
+        : `Envoyé à ${doc.signerName} (${doc.signerEmail}) le ${dateFr(doc.sentAt, true)}${link?.viewedAt ? ` · ouvert le ${dateFr(link.viewedAt, true)}` : " · pas encore ouvert"}`;
+    return h("li", { class: `tr-sig ${doc.status}` }, [
+      h("div", { class: "tr-sig-head" }, [
+        h("strong", { text: doc.title }),
+        h("span", { class: `tr-level ${tone}`, text: doc.status === "sent" && link?.status && link.status !== "pending" ? link.label : doc.statusLabel }),
+      ]),
+      h("p", { class: "tr-sig-meta", text: `${doc.categoryLabel} · ${meta}` }),
+      h("div", { class: "tr-sig-actions" }, [
+        h("a", { class: "tr-btn ghost small", href: doc.signedUrl || doc.documentUrl, target: "_blank", rel: "noopener", text: doc.signedUrl ? "Exemplaire signé" : "Ouvrir" }),
+        sigData.canWrite && doc.status === "sent" ? h("button", { type: "button", class: "tr-btn primary small", text: "Signer sur place", onclick: () => resendSignature(doc, true) }) : null,
+        sigData.canWrite && doc.status === "sent" ? h("button", { type: "button", class: "tr-btn ghost small", text: "Relancer", onclick: () => resendSignature(doc, false) }) : null,
+        sigData.canWrite && doc.status === "sent" ? h("button", { type: "button", class: "tr-link", text: "Annuler", onclick: () => cancelSignature(doc) }) : null,
+      ]),
+    ]);
+  }
+
+  function readDocument(file) {
+    if (!file) return Promise.reject(new Error("Choisissez le document."));
+    if (/^image\//.test(file.type)) return readPhoto(file).then((photo) => ({ ...photo, name: `${(file.name || "plan").replace(/\.[a-z0-9]+$/i, "")}.jpg` }));
+    if (!/pdf/i.test(file.type) && !/\.pdf$/i.test(file.name)) return Promise.reject(new Error("Un PDF ou une photo, s'il vous plaît."));
+    if (file.size > 20 * 1024 * 1024) return Promise.reject(new Error("PDF trop lourd (20 Mo au plus)."));
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve({ name: file.name || "document.pdf", type: "application/pdf", dataUrl: reader.result });
+      reader.onerror = () => reject(new Error("Document illisible."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function signSheet({ bureauFile = null, title: presetTitle = "" } = {}) {
+    if (!sigData.emailReady) return toast("Envoi par e-mail pas encore activé (clé Brevo) : la signature à distance est indisponible.", "error");
+    const contact = sigData.contact || {};
+    let file = null;
+    let onSite = true;
+    const status = h("span", { class: "tr-photo-status", text: "PDF ou photo du plan" });
+    const input = h("input", { type: "file", accept: "application/pdf,image/*", class: "tr-visually-hidden" });
+    const pick = h("label", { class: "tr-photo-pick" }, [input, h("span", { class: "tr-photo-preview", "aria-hidden": "true" }), h("span", { class: "tr-photo-text" }, [h("strong", { text: "Document à signer" }), status])]);
+    input.addEventListener("change", async () => {
+      status.textContent = "Préparation…";
+      try {
+        file = await readDocument(input.files[0]);
+        pick.classList.add("has-photo");
+        if (file.type.startsWith("image/")) pick.querySelector(".tr-photo-preview").style.backgroundImage = `url("${file.dataUrl}")`;
+        status.textContent = `${file.name} · prêt`;
+        if (!title.value) title.value = file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ");
+      } catch (failure) {
+        file = null;
+        status.textContent = failure.message;
+      }
+    });
+    const category = h("select", { required: true }, [h("option", { value: "", text: "Choisir…" }), ...sigData.categories.map((item) => h("option", { value: item.value, text: item.label }))]);
+    const title = h("input", { type: "text", maxlength: 140, required: true, value: presetTitle, placeholder: "Ex. Plan menuiseries séjour" });
+    const name = h("input", { type: "text", maxlength: 160, required: true, value: contact.name || current.project.client || "", autocomplete: "name" });
+    const email = h("input", { type: "email", required: true, value: contact.email || "", autocomplete: "email", placeholder: "client@adresse.fr" });
+    const phone = h("input", { type: "tel", value: contact.phone || "", autocomplete: "tel", placeholder: "06 12 34 56 78" });
+    const ways = [["site", "Sur ce téléphone"], ["remote", "À distance"]];
+    const hint = h("p", { class: "tr-field-hint" });
+    const sheetRef = {};
+    const setWay = (key) => {
+      onSite = key === "site";
+      seg.querySelectorAll("button").forEach((button) => button.setAttribute("aria-checked", String(button.dataset.way === key)));
+      hint.textContent = onSite
+        ? "Le client lit le document sur votre téléphone, reçoit son code sur son propre mobile (ou par e-mail) et signe à l'écran. Il reçoit aussi le lien par e-mail."
+        : "Le client reçoit le lien par e-mail et signe depuis son téléphone ou son ordinateur.";
+      const submit = sheetRef.form?.querySelector("button[type=submit]");
+      if (submit) submit.textContent = onSite ? "Faire signer" : "Envoyer le lien";
+    };
+    const seg = h("div", { class: "tr-seg tr-aud-seg", role: "radiogroup", "aria-label": "Où signer" }, ways.map(([key, label]) => h("button", {
+      type: "button", role: "radio", "data-way": key, class: "tr-aud", "aria-checked": String(key === "site"), text: label, onclick: () => setWay(key),
+    })));
+    category.addEventListener("change", () => {
+      if (!title.value && category.value) title.value = category.selectedOptions[0].textContent;
+    });
+    const { close } = sheet({
+      title: "Faire signer",
+      intro: "Un plan menuiserie signé débloque la commande des menuiseries au bureau. Le document n'est jamais modifié : le client reçoit son exemplaire signé avec le certificat.",
+      body: [
+        bureauFile ? h("p", { class: "tr-field-hint", text: "Document rangé par le bureau, présenté tel quel." }) : pick,
+        h("label", { class: "tr-field" }, [h("span", { text: "Type de document" }), category]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Titre" }), title]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Signataire" }), name]),
+        h("label", { class: "tr-field" }, [h("span", { text: "E-mail du signataire" }), email]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Mobile (code par SMS, sinon par e-mail)" }), phone]),
+        h("div", { class: "tr-field" }, [h("span", { text: "Signature" }), seg, hint]),
+      ],
+      submitLabel: "Faire signer",
+      onSubmit: async () => {
+        if (!bureauFile && !file) throw new Error("Choisissez le document (PDF ou photo du plan).");
+        if (!category.value) throw new Error("Choisissez le type de document.");
+        const result = await api(sigUrl(), { method: "POST", body: {
+          title: title.value, category: category.value, signerName: name.value, email: email.value, phone: phone.value,
+          onSite, ...(bureauFile ? { bureauFile } : { file }),
+        } });
+        await reloadSignatures();
+        if (result.signUrl) signHere(result.signUrl, result.document.title);
+        else toast(`Lien de signature envoyé à ${email.value}.`);
+      },
+    });
+    sheetRef.form = document.querySelector(".tr-overlay:last-of-type .tr-sheet");
+    setWay("site");
+    return close;
+  }
+
+  // Signature sur place : le lien s'ouvre d'un toucher (jamais affiché ni stocké en clair).
+  function signHere(url, title) {
+    sheet({
+      title: "À vous de tendre le téléphone",
+      intro: `« ${title} » est prêt. Le client lit le document, demande son code, coche son accord et signe du doigt.`,
+      body: h("a", { class: "tr-btn primary wide", href: url, target: "_blank", rel: "noopener", text: "Ouvrir la page de signature" }),
+      submitLabel: "Terminé",
+      onSubmit: () => reloadSignatures().then(() => refreshDocCount()),
+    });
+  }
+
+  async function refreshDocCount() {
+    current = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}`);
+    drawDetail("documents");
+  }
+
+  async function resendSignature(doc, here) {
+    try {
+      const result = await api(sigUrl(`/${doc.id}/relancer`), { method: "POST", body: { onSite: here } });
+      await reloadSignatures();
+      if (here && result.signUrl) signHere(result.signUrl, doc.title);
+      else toast(`Nouveau lien envoyé à ${doc.signerEmail}.`);
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  async function cancelSignature(doc) {
+    if (!window.confirm(`Annuler la demande de signature « ${doc.title} » ? Le lien envoyé ne fonctionnera plus. La demande reste dans l'historique.`)) return;
+    try {
+      await api(sigUrl(`/${doc.id}/annuler`), { method: "POST", body: {} });
+      await refreshDocCount();
+      toast("Demande annulée.");
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
   }
 
   // ---------- Planning du chantier ----------

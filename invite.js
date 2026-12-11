@@ -298,6 +298,27 @@
     document.body.append(overlay);
   }
 
+  // Documents à signer (Prod 2) : le lien de signature part par e-mail ; ici, l'état et les PDF.
+  function signaturesCard(d) {
+    const docs = d.signatures || [];
+    if (!docs.length) return null;
+    const waiting = docs.filter((doc) => doc.status === "sent").length;
+    return h("article", { class: "iv-card iv-signatures" }, [
+      h("div", { class: "iv-lot-head" }, [
+        h("h2", { text: "Documents à signer" }),
+        h("span", { class: `iv-chip ${waiting ? "proposed" : "done"}`, text: waiting ? `${waiting} en attente` : "Tout est signé" }),
+      ]),
+      waiting ? h("p", { class: "iv-muted", text: "Le lien de signature vous a été envoyé par e-mail. Vous recevrez un code de confirmation au moment de signer." }) : null,
+      ...docs.map((doc) => h("div", { class: "iv-signdoc" }, [
+        h("div", {}, [
+          h("strong", { text: doc.title }),
+          h("span", { class: "iv-muted", text: doc.status === "signed" ? `${doc.categoryLabel} · signé le ${dateFr(doc.signedAt)}` : `${doc.categoryLabel} · envoyé le ${dateFr(doc.sentAt)}` }),
+        ]),
+        h("a", { class: "iv-doc", href: doc.signedUrl || doc.documentUrl, target: "_blank", rel: "noopener" }, [h("span", { text: doc.status === "signed" ? "Exemplaire signé" : "Lire" }), h("strong", { text: "PDF" })]),
+      ])),
+    ]);
+  }
+
   // ---------- Client : avancement ----------
   function clientProgress(d) {
     const value = Math.max(0, Math.min(100, d.progress || 0));
@@ -306,12 +327,14 @@
         h("div", { class: "iv-ring", style: { "--p": `${value * 3.6}deg` } }, h("strong", { text: pct(value) })),
         h("div", {}, [h("h2", { text: "Avancement du chantier" }), d.project.startDate ? h("p", { class: "iv-muted", text: `Démarré le ${dateFr(d.project.startDate)}` }) : null]),
       ]),
+      (d.signatures || []).some((doc) => doc.status === "sent") ? signaturesCard(d) : null,
       receptionCard(d),
       h("article", { class: "iv-card" }, [h("h2", { text: "Par lot" }), ...d.lots.map((lot) => h("div", { class: "iv-lotline" }, bar(lot.progress, lot.name)))]),
       d.visits.length ? h("article", { class: "iv-card" }, [
         h("h2", { text: "Comptes rendus de visite" }),
         ...d.visits.map((visit) => h("a", { class: "iv-doc", href: visit.url, target: "_blank", rel: "noopener" }, [h("span", { text: `Visite du ${dateFr(visit.visitedOn)}` }), h("strong", { text: "PDF" })])),
       ]) : null,
+      (d.signatures || []).length && !(d.signatures || []).some((doc) => doc.status === "sent") ? signaturesCard(d) : null,
     ]);
   }
 

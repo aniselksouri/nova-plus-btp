@@ -155,3 +155,9 @@ button, input, textarea { font: inherit; color: inherit; }
 .iv-reserve-main .iv-lot-head strong { font-size: 14px; }
 .iv-reserve-main .iv-btn { justify-self: start; min-height: 44px; }
 .iv-reserve-main .iv-link { justify-self: start; color: var(--accent); }
+
+/* Documents à signer (Prod 2) */
+.iv-signdoc { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+.iv-signdoc:first-of-type { border-top: 0; }
+.iv-signdoc > div { display: grid; gap: 2px; }
+.iv-signdoc .iv-muted { font-size: 13px; }

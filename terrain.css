@@ -404,3 +404,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tr-obs-body .tr-claim-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .tr-obs-meta { flex-wrap: wrap; row-gap: 4px; }
 .tr-obs-meta strong { white-space: nowrap; }
+
+/* ---------- Docs : faire signer (Prod 2) ---------- */
+.tr-sigs { display: grid; gap: 6px; padding-bottom: 90px; }
+.tr-joinery { margin: 0 0 6px; padding: 10px 14px; border-radius: 14px; font-size: 13.5px; font-weight: 650; }
+.tr-joinery.ok { background: var(--tr-green-soft); color: var(--tr-green); }
+.tr-joinery.warn { background: #fff3d6; color: #8a5a00; }
+.tr-sig-list { display: grid; gap: 10px; margin: 0 0 8px; padding: 0; list-style: none; }
+.tr-sig { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--tr-line); border-left: 4px solid #e0a500; border-radius: 16px; background: var(--tr-card); }
+.tr-sig.signed { border-left-color: var(--tr-green); }
+.tr-sig.cancelled { border-left-color: var(--tr-line); opacity: 0.75; }
+.tr-sig-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.tr-sig-head strong { font-size: 15.5px; }
+.tr-sig-meta { margin: 0; color: var(--tr-muted); font-size: 13px; line-height: 1.35; }
+.tr-sig-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.tr-sig-actions .tr-link { margin: 0 0 0 auto; }
+.tr-doc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.tr-sig-cancelled { margin-top: 12px; color: var(--tr-muted); font-size: 13.5px; }
+.tr-sig-cancelled summary { cursor: pointer; padding: 6px 0; font-weight: 700; }
+.tr-sheet .tr-aud-seg .tr-aud { justify-content: center; }
