@@ -204,7 +204,12 @@
       if (event.key === "Escape") setOpen(false);
     });
     nav.querySelector(".nv-logout").addEventListener("click", async () => {
+      // Saisies du terrain pas encore envoyées : elles restent sur ce téléphone et partiront à la reconnexion.
+      const pending = Number(window.localStorage?.getItem("nova-terrain-attente") || 0);
+      if (pending > 0 && !window.confirm(`${pending} saisie${pending > 1 ? "s" : ""} du terrain pas encore envoyée${pending > 1 ? "s" : ""} (pas de réseau). Elle${pending > 1 ? "s restent" : " reste"} sur ce téléphone et partir${pending > 1 ? "ont" : "a"} quand vous vous reconnecterez.\n\nSe déconnecter quand même ?`)) return;
       try {
+        // Copies hors connexion (chantiers, photos) effacées du téléphone à la déconnexion.
+        if (window.caches) await Promise.all(["nova-donnees-v1", "nova-photos-v1"].map((name) => window.caches.delete(name))).catch(() => {});
         await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
       } finally {
         window.location.replace("/login.html");

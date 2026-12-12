@@ -48,21 +48,229 @@
     toastTimer = setTimeout(() => toastBox.classList.remove("show"), 3200);
   }
 
-  async function api(path, { method = "GET", body } = {}) {
-    const response = await fetch(path, {
-      method,
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: body ? { "Content-Type": "application/json" } : {},
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (response.status === 401) {
+  // ---------- Réseau et hors connexion ----------
+  // Lectures : le réseau d'abord ; sans réseau, le service worker rend la dernière version vue sur ce téléphone,
+  // datée (X-Nova-Cached-At) : le bandeau l'annonce. Saisies (photo, avancement, message, visite, observation,
+  // réserve) : sans réseau, elles sont gardées sur le téléphone (IndexedDB) et partent seules au retour du
+  // réseau, chacune avec son identifiant : le serveur ne les enregistre jamais deux fois.
+  class NoNetwork extends Error {}
+  const net = { cachedAt: null, pending: [], me: null };
+
+  async function api(path, { method = "GET", body, requestId = null, capturedAt = null, quiet = false } = {}) {
+    let response;
+    try {
+      response = await fetch(path, {
+        method,
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          ...(body ? { "Content-Type": "application/json" } : {}),
+          ...(requestId ? { "X-Nova-Request-Id": requestId, "X-Nova-Captured-At": capturedAt || new Date().toISOString() } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw new NoNetwork(method === "GET"
+        ? "Pas de réseau, et cette page n'a pas encore été ouverte sur ce téléphone."
+        : "Pas de réseau : cette action attendra le retour du réseau.");
+    }
+    if (method === "GET") noteFreshness(response.headers.get("X-Nova-Cached-At"));
+    if (response.status === 401 && !quiet) {
       window.location.replace("/login.html");
       throw new Error("Session expirée.");
     }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "Action impossible pour le moment.");
+    if (!response.ok) throw Object.assign(new Error(data.error || "Action impossible pour le moment."), { status: response.status, code: data.code });
     return data;
+  }
+
+  function noteFreshness(cachedAt) {
+    if (!cachedAt) return;
+    if (!net.cachedAt || cachedAt < net.cachedAt) net.cachedAt = cachedAt;
+    drawNetBar();
+  }
+
+  const newId = () => (crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+
+  async function whoAmI() {
+    if (net.me) return net.me;
+    const me = await (window.NovaMe || Promise.resolve(null));
+    net.me = me?.user || null;
+    return net.me;
+  }
+
+  // File d'attente sur le téléphone : « attente » (saisies à envoyer), « reperes » (identifiant serveur de chaque
+  // saisie envoyée, pour rattacher une observation à une visite créée sans réseau).
+  const outbox = (() => {
+    let opening = null;
+    const done = (request) => new Promise((resolve, reject) => ((request.onsuccess = () => resolve(request.result)), (request.onerror = () => reject(request.error))));
+    const open = () => (opening ||= new Promise((resolve, reject) => {
+      const request = indexedDB.open("nova-terrain", 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("attente", { keyPath: "id" });
+        request.result.createObjectStore("reperes", { keyPath: "id" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    }));
+    const store = async (name, mode = "readonly") => (await open()).transaction(name, mode).objectStore(name);
+    return {
+      all: async () => (await done((await store("attente")).getAll())).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+      put: async (item) => done((await store("attente", "readwrite")).put(item)),
+      remove: async (id) => done((await store("attente", "readwrite")).delete(id)),
+      ref: async (id) => done((await store("reperes")).get(id)),
+      setRef: async (id, value) => done((await store("reperes", "readwrite")).put({ id, value, at: new Date().toISOString() })),
+    };
+  })();
+
+  async function refreshPending() {
+    try {
+      const me = await whoAmI();
+      net.pending = (await outbox.all()).filter((item) => !me || item.userId === me.id);
+    } catch {
+      net.pending = [];
+    }
+    try {
+      window.localStorage.setItem("nova-terrain-attente", String(net.pending.length));
+    } catch {
+      /* stockage indisponible */
+    }
+    drawNetBar();
+    return net.pending;
+  }
+  const pendingFor = (kind, test = () => true) => net.pending.filter((item) => item.kind === kind && current && item.projectId === current.project.id && test(item));
+
+  // Saisie : envoyée tout de suite si possible ; sans réseau, gardée sur le téléphone.
+  // `after` : identifiant d'une saisie en attente dont l'URL dépend (« {{ref}} » remplacé à l'envoi).
+  async function submit({ kind, label, url, method = "POST", body, after = null, meta = {} }) {
+    const me = await whoAmI();
+    const item = { id: newId(), userId: me?.id || null, projectId: current.project.id, projectName: current.project.name, kind, label, method, url, body, after, meta, createdAt: new Date().toISOString(), status: "pending" };
+    if (!after && navigator.onLine !== false) {
+      try {
+        return { queued: false, result: await api(url, { method, body, requestId: item.id, capturedAt: item.createdAt }) };
+      } catch (failure) {
+        if (!(failure instanceof NoNetwork)) throw failure;
+      }
+    }
+    await outbox.put(item);
+    await refreshPending();
+    toast("Pas de réseau : gardé sur le téléphone, envoi automatique au retour du réseau.", "warn");
+    return { queued: true, item };
+  }
+
+  let syncing = null;
+  function sync({ manual = false } = {}) {
+    if (!syncing) syncing = runSync(manual).finally(() => (syncing = null));
+    return syncing;
+  }
+
+  async function runSync(manual) {
+    const items = await refreshPending();
+    if (!items.length || navigator.onLine === false) return { sent: 0 };
+    let sent = 0;
+    let stopped = null;
+    for (const item of items) {
+      if (item.status === "error" && !manual) continue;
+      let url = item.url;
+      if (item.after) {
+        const ref = await outbox.ref(item.after);
+        if (!ref) {
+          if (items.some((other) => other.id === item.after)) continue; // la visite part d'abord
+          await outbox.put({ ...item, status: "error", error: "La visite de cette observation n'a pas pu être créée." });
+          continue;
+        }
+        url = url.replace("{{ref}}", encodeURIComponent(ref.value));
+      }
+      try {
+        const result = await api(url, { method: item.method, body: item.body, requestId: item.id, capturedAt: item.createdAt, quiet: true });
+        if (result && result.id !== undefined) await outbox.setRef(item.id, result.id);
+        await outbox.remove(item.id);
+        sent += 1;
+      } catch (failure) {
+        if (failure instanceof NoNetwork) { stopped = "network"; break; }
+        if (failure.status === 401) { stopped = "session"; break; }
+        if (!failure.status || failure.status >= 500 || failure.code === "offline_in_progress") { stopped = "server"; break; }
+        await outbox.put({ ...item, status: "error", error: failure.message });
+      }
+    }
+    const left = await refreshPending();
+    if (sent) {
+      toast(`${sent} saisie${sent > 1 ? "s" : ""} hors connexion envoyée${sent > 1 ? "s" : ""}.`);
+      if (!document.querySelector(".tr-overlay")) route({ keepScroll: true });
+    }
+    if (stopped === "session") toast("Reconnectez-vous pour envoyer les saisies en attente.", "error");
+    else if (manual && left.some((item) => item.status === "error")) toast("Une saisie a été refusée : voyez le détail.", "error");
+    return { sent, stopped };
+  }
+
+  // Bandeau : hors connexion (et date des données affichées), saisies en attente.
+  const netBar = document.createElement("div");
+  netBar.className = "tr-net";
+  netBar.setAttribute("role", "status");
+  root.before(netBar);
+  function drawNetBar() {
+    const offline = navigator.onLine === false || Boolean(net.cachedAt);
+    const waiting = net.pending.length;
+    const errors = net.pending.filter((item) => item.status === "error").length;
+    netBar.className = `tr-net ${offline || waiting ? "show" : ""} ${offline ? "offline" : ""}`;
+    fill(netBar,
+      offline ? h("span", { class: "tr-net-state" }, [h("strong", { text: "Hors connexion" }), net.cachedAt ? ` · données du ${dateFr(net.cachedAt, true)}` : ""]) : null,
+      waiting ? h("button", { type: "button", class: `tr-net-wait ${errors ? "error" : ""}`, onclick: pendingSheet }, `${waiting} saisie${waiting > 1 ? "s" : ""} en attente${errors ? ` · ${errors} refusée${errors > 1 ? "s" : ""}` : ""} ›`) : null,
+    );
+  }
+
+  function pendingSheet() {
+    const list = h("ul", { class: "tr-wait-list" });
+    const draw = () => fill(list, net.pending.length ? net.pending.map((item) => h("li", { class: item.status === "error" ? "error" : "" }, [
+      item.meta?.photo ? h("span", { class: "tr-thumb", style: { backgroundImage: `url("${item.meta.photo}")` }, "aria-hidden": "true" }) : null,
+      h("span", { class: "tr-wait-text" }, [
+        h("strong", { text: item.label }),
+        h("span", { text: `${item.projectName} · saisi le ${dateFr(item.createdAt, true)}` }),
+        item.status === "error" ? h("span", { class: "warn", text: `Refusée : ${item.error}` }) : null,
+      ]),
+      item.status === "error" ? h("button", { type: "button", class: "tr-link", text: "Retirer", onclick: async () => {
+        if (!window.confirm(`« ${item.label} » a été refusée par Nova+ et ne sera pas enregistrée. La retirer de ce téléphone ?`)) return;
+        await outbox.remove(item.id);
+        await refreshPending();
+        draw();
+      } }) : null,
+    ])) : h("li", { class: "tr-empty", text: "Tout est envoyé." }));
+    draw();
+    sheet({
+      title: "Saisies en attente",
+      intro: "Gardées sur ce téléphone, elles partent seules dès que le réseau revient (Nova+ ouvert). Rien n'est enregistré deux fois.",
+      body: [list],
+      submitLabel: "Envoyer maintenant",
+      onSubmit: async () => {
+        if (navigator.onLine === false) throw new Error("Toujours pas de réseau.");
+        const { stopped } = await sync({ manual: true });
+        draw();
+        if (stopped === "network" || stopped === "server") throw new Error("Le réseau ne répond pas encore : nouvel essai automatique.");
+        return net.pending.length ? false : undefined;
+      },
+    });
+  }
+
+  window.addEventListener("online", () => ((net.cachedAt = null), drawNetBar(), sync()));
+  window.addEventListener("offline", drawNetBar);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && sync());
+  setInterval(() => net.pending.some((item) => item.status !== "error") && navigator.onLine !== false && sync(), 30000);
+
+  // Préchargement : avec du réseau, la fiche, les visites et la réception de chaque chantier sont lues une fois
+  // (au plus tous les quarts d'heure) pour être consultables ensuite sans réseau. Le fil de messages n'est
+  // jamais lu ainsi (l'ouvrir le marque comme lu).
+  async function prefetch(chantiers) {
+    try {
+      const last = Number(window.localStorage.getItem("nova-terrain-prechargement") || 0);
+      if (Date.now() - last < 15 * 60 * 1000 || navigator.onLine === false || !navigator.serviceWorker?.controller) return;
+      window.localStorage.setItem("nova-terrain-prechargement", String(Date.now()));
+      for (const c of chantiers) {
+        const base = `/api/terrain/chantiers/${encodeURIComponent(c.id)}`;
+        for (const url of [base, `${base}/visites`, `${base}/reception`]) await fetch(url, { credentials: "same-origin", cache: "no-store" }).catch(() => null);
+      }
+    } catch {
+      /* préchargement facultatif */
+    }
   }
 
   // Photo réduite à 2 048 px (JPEG) : envoi rapide même avec peu de réseau.
@@ -181,6 +389,7 @@
       listBox,
     );
     draw();
+    prefetch(chantiers);
   }
 
   function card(c) {
@@ -279,12 +488,29 @@
               h("span", {}, [h("strong", { text: `${last.percent} % le ${dateFr(last.at, true)}` }), h("span", { text: [last.by, last.note].filter(Boolean).join(" · ") || "Photo à l'appui" })]),
             ])
           : h("p", { class: "tr-lot-hint", text: lot.progress > 0 ? "Valeur reprise du bureau, pas encore de photo terrain." : "Pas encore commencé." }),
+        ...pendingFor("progress", (item) => item.meta.lotId === lot.id).map((item) => h("p", { class: "tr-pending-line" }, [
+          h("span", { class: "tr-thumb", style: { backgroundImage: `url("${item.meta.photo}")` }, "aria-hidden": "true" }),
+          h("span", {}, [h("strong", { text: `${item.meta.percent} % · en attente d'envoi` }), h("span", { text: `Saisi le ${dateFr(item.createdAt, true)} sans réseau` })]),
+        ])),
         ...(d.claims || []).filter((claim) => claim.lotId === lot.id).map((claim) => claimBlock(claim, d.canWrite)),
       ]);
     }));
   }
 
   function photosView(d) {
+    const waiting = [...pendingFor("photo"), ...pendingFor("progress")];
+    const waitingBlock = waiting.length ? h("section", { class: "tr-day" }, [
+      h("h2", { text: "En attente d'envoi" }),
+      h("div", { class: "tr-grid" }, waiting.map((item) => h("button", {
+        type: "button", class: "tr-tile pending", style: { backgroundImage: `url("${item.meta.photo}")` }, "aria-label": `${item.label} · en attente d'envoi`,
+        onclick: () => viewer({ url: item.meta.photo, caption: item.meta.caption || item.label, at: item.createdAt, internal: item.meta.internal }),
+      }, h("span", { class: "tr-tile-tag", text: "En attente" })))),
+    ]) : null;
+    if (waitingBlock) return [waitingBlock, d.photos.length ? photosGrid(d) : null];
+    return photosGrid(d);
+  }
+
+  function photosGrid(d) {
     if (!d.photos.length) {
       return h("div", { class: "tr-empty-block" }, [
         h("strong", { text: "Aucune photo pour l'instant" }),
@@ -733,11 +959,14 @@
       submitLabel: `Passer à ${step} %`,
       onSubmit: async () => {
         if (!photo.value) throw new Error("Ajoutez la photo du lot avant d'enregistrer.");
-        const result = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/lots/${encodeURIComponent(lot.id)}/avancement`, {
-          method: "POST",
+        const sent = await submit({
+          kind: "progress", label: `${lot.name} : ${step} %`,
+          url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/lots/${encodeURIComponent(lot.id)}/avancement`,
           body: { percent: step, photo: photo.value, note: note.value, internal: internal.checked },
+          meta: { lotId: lot.id, percent: step, photo: photo.value.dataUrl, caption: `${lot.name} · ${step} %`, internal: internal.checked },
         });
-        toast(`${lot.name} à ${step} % · chantier à ${pct(result.progress)}`);
+        if (sent.queued) return drawDetail("avancement");
+        toast(`${lot.name} à ${step} % · chantier à ${pct(sent.result.progress)}`);
         await renderDetail(current.project.id, "avancement");
       },
     });
@@ -760,12 +989,19 @@
       submitLabel: "Ajouter la photo",
       onSubmit: async () => {
         if (!photo.value) throw new Error("Prenez ou choisissez une photo.");
-        await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/photos`, {
-          method: "POST",
+        const lotName = current.lots.find((item) => item.id === lot.value)?.name || "";
+        const sent = await submit({
+          kind: "photo", label: `Photo${lotName ? ` · ${lotName}` : ""}${caption.value ? ` · ${caption.value}` : ""}`,
+          url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/photos`,
           body: { photo: photo.value, lotId: lot.value || null, caption: caption.value, internal: internal.checked },
+          meta: { photo: photo.value.dataUrl, caption: caption.value, internal: internal.checked },
         });
-        toast("Photo ajoutée au chantier.");
-        await renderDetail(current.project.id, "photos");
+        if (sent.queued) {
+          drawDetail("photos");
+        } else {
+          toast("Photo ajoutée au chantier.");
+          await renderDetail(current.project.id, "photos");
+        }
         if (!location.hash.endsWith("/photos")) history.replaceState(null, "", `#chantier/${encodeURIComponent(current.project.id)}/photos`);
       },
     });
@@ -949,7 +1185,10 @@
       if (badge && current.messagesUnread) badge.remove();
       current.messagesUnread = 0;
     } catch (failure) {
-      fill(msg.box, h("p", { class: "tr-empty", text: failure.message }));
+      if (!(failure instanceof NoNetwork)) return fill(msg.box, h("p", { class: "tr-empty", text: failure.message }));
+      // Fil jamais ouvert sur ce téléphone : on peut tout de même écrire, le message partira avec le réseau.
+      msg.data = { messages: [], truncated: false, canPost: Boolean(current.canWrite), me: null, unavailable: true };
+      drawMessages();
     }
   }
 
@@ -969,12 +1208,23 @@
         onclick: () => ((msg.filter = key), drawMessages()),
       }, [label, key === "tasks" && openTasks ? h("span", { text: String(openTasks) }) : null]))),
       truncated ? h("p", { class: "tr-field-hint", text: "Seuls les 300 derniers messages sont affichés." }) : null,
+      msg.data.unavailable ? h("p", { class: "tr-field-hint", text: "Pas de réseau : le fil n'a pas encore été ouvert sur ce téléphone. Vous pouvez écrire, le message partira au retour du réseau." }) : null,
       shown.length
         ? h("ol", { class: "tr-thread" }, days.map((day) => [h("li", { class: "tr-thread-day", text: day.key }), ...day.items.map(bubble)]))
         : h("div", { class: "tr-empty-block" }, [
             h("strong", { text: msg.filter === "all" ? "Aucun message" : msg.filter === "tasks" ? "Rien à faire" : `Aucun message ${AUDIENCE[msg.filter].label.toLowerCase()}` }),
             h("p", { text: msg.filter === "all" ? "Le fil du chantier : une info à l'équipe, une réponse au client, une note interne. Choisissez qui voit chaque message." : "Changez de filtre pour voir les autres messages." }),
           ]),
+      pendingFor("message").length ? h("ol", { class: "tr-thread" }, pendingFor("message").map((item) => h("li", { class: `tr-msg mine pending ${item.body.audience}` }, [
+        h("div", { class: "tr-msg-head" }, [
+          h("strong", { text: "Vous" }),
+          h("span", { text: timeFr(item.createdAt) }),
+          h("span", { class: `tr-aud ${item.body.audience}`, text: AUDIENCE[item.body.audience].label }),
+        ]),
+        item.meta.photo ? h("span", { class: "tr-msg-photo", style: { backgroundImage: `url("${item.meta.photo}")` }, "aria-hidden": "true" }) : null,
+        item.body.body ? h("p", { class: "tr-msg-body", text: item.body.body }) : null,
+        h("p", { class: "tr-msg-wait", text: item.status === "error" ? `Refusé : ${item.error}` : "En attente d'envoi" }),
+      ]))) : null,
       msg.data.canPost ? composer() : null,
     );
   }
@@ -1075,16 +1325,23 @@
       if (!textarea.value.trim() && !attachment) return toast("Écrivez un message ou ajoutez une photo.", "error");
       send.disabled = true;
       try {
-        await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/messages`, {
-          method: "POST",
+        const sent = await submit({
+          kind: "message", label: `Message ${AUDIENCE[msg.audience].label.toLowerCase()} : ${textarea.value.trim().slice(0, 60) || "photo"}`,
+          url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/messages`,
           body: {
             audience: msg.audience, body: textarea.value, isTask: msg.task, replyTo: msg.replyTo?.id ?? null,
             ...(msg.photo ? { photo: msg.photo } : {}), ...(msg.gallery ? { photoId: msg.gallery.id } : {}),
           },
+          meta: { photo: msg.photo?.dataUrl || msg.gallery?.url || null },
         });
         Object.assign(msg, { replyTo: null, photo: null, gallery: null, task: false, draft: "" });
         if (msg.filter !== "all" && msg.filter !== msg.audience) msg.filter = "all";
-        await loadMessages(true);
+        if (sent.queued) {
+          drawMessages();
+          requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
+        } else {
+          await loadMessages(true);
+        }
       } catch (failure) {
         toast(failure.message, "error");
         send.disabled = false;
@@ -1108,7 +1365,16 @@
 
   function visitsView(d) {
     const box = h("div", { class: "tr-visits" }, h("p", { class: "tr-loading", text: "Chargement des visites…" }));
-    api(`/api/terrain/chantiers/${encodeURIComponent(d.project.id)}/visites`).then(({ visits }) => {
+    const waiting = pendingFor("visit").map((item) => h("li", {}, h("a", { class: "tr-card pending", href: `${visitsBase()}/local-${item.id}` }, [
+      h("div", { class: "tr-card-top" }, [
+        h("div", { class: "tr-card-names" }, [h("strong", { text: visitTitle({ visitedOn: item.meta.visitedOn }) }), h("span", { text: "Créée sans réseau" })]),
+        h("span", { class: "tr-chip", text: "En attente" }),
+      ]),
+      h("div", { class: "tr-card-meta" }, [h("span", { text: `${pendingFor("observation", (obs) => obs.meta.visit === `local-${item.id}`).length} observation(s) en attente d'envoi` })]),
+    ])));
+    const showVisits = ({ visits }) => {
+      if (waiting.length) visits = visits || [];
+      if (!visits.length && waiting.length) return fill(box, h("ol", { class: "tr-visit-list" }, waiting));
       if (!visits.length) {
         return fill(box, h("div", { class: "tr-empty-block" }, [
           h("strong", { text: "Aucune visite pour l'instant" }),
@@ -1121,15 +1387,18 @@
           h("span", { class: `tr-chip ${v.status === "closed" ? "live" : ""}`, text: v.status === "closed" ? "PDF prêt" : "Brouillon" }),
         ]),
         h("div", { class: "tr-card-meta" }, [h("span", { text: `${v.observations} observation${v.observations > 1 ? "s" : ""}` }), v.summary ? h("span", { class: "tr-clip", text: v.summary }) : null]),
-      ])))));
-    }).catch((failure) => fill(box, h("p", { class: "tr-empty", text: failure.message })));
+      ]))), waiting));
+    };
+    api(`/api/terrain/chantiers/${encodeURIComponent(d.project.id)}/visites`).then(showVisits).catch((failure) => (
+      waiting.length && failure instanceof NoNetwork ? showVisits({ visits: [] }) : fill(box, h("p", { class: "tr-empty", text: failure.message }))));
     return box;
   }
 
   async function newVisit() {
     try {
-      const visit = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites`, { method: "POST", body: {} });
-      location.hash = `${visitsBase()}/${visit.id}`;
+      const visitedOn = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+      const sent = await submit({ kind: "visit", label: visitTitle({ visitedOn }), url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites`, body: {}, meta: { visitedOn } });
+      location.hash = `${visitsBase()}/${sent.queued ? `local-${sent.item.id}` : sent.result.id}`;
     } catch (failure) {
       toast(failure.message, "error");
     }
@@ -1139,6 +1408,18 @@
 
   async function renderVisit(projectId, visitId) {
     fill(root, h("p", { class: "tr-loading", text: "Chargement de la visite…" }));
+    if (String(visitId).startsWith("local-")) {
+      const localId = String(visitId).slice(6);
+      const ref = await outbox.ref(localId).catch(() => null);
+      if (ref) return location.replace(`#chantier/${encodeURIComponent(projectId)}/visites/${ref.value}`); // déjà envoyée
+      current = await api(`/api/terrain/chantiers/${encodeURIComponent(projectId)}`);
+      await refreshPending();
+      const created = net.pending.find((item) => item.id === localId);
+      if (!created) throw new Error("Cette visite n'est plus en attente sur ce téléphone : ouvrez la liste des visites.");
+      const changes = Object.assign({}, ...net.pending.filter((item) => item.kind === "visit-patch" && item.after === localId).map((item) => item.body));
+      visitData = { visit: { id: visitId, local: localId, status: "draft", visitedOn: created.meta.visitedOn, attendees: "", summary: "", ...changes }, items: [], sends: [], recipients: [], canWrite: true, emailReady: false };
+      return drawVisit();
+    }
     // Fiche rechargée à chaque fois : la galerie doit contenir les dernières photos.
     [current, visitData] = await Promise.all([
       api(`/api/terrain/chantiers/${encodeURIComponent(projectId)}`),
@@ -1150,14 +1431,22 @@
   const visitUrl = (suffix = "") => `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites/${visitData.visit.id}${suffix}`;
 
   function drawVisit() {
-    const { visit, items, canWrite } = visitData;
+    const { visit, canWrite } = visitData;
+    const items = [...visitData.items, ...pendingFor("observation", (obs) => obs.meta.visit === String(visit.id)).map((obs) => ({
+      id: obs.id, pending: obs.status === "error" ? `Refusée : ${obs.error}` : "En attente d'envoi", lotId: obs.meta.lotId, lotName: obs.meta.lotName, level: obs.body.level, observation: obs.body.observation, photoUrl: obs.meta.photo, at: obs.createdAt,
+    }))];
     const draft = visit.status === "draft";
     const editable = draft && canWrite;
     document.title = `${visitTitle(visit)} · ${current.project.name}`;
     const save = async (patch) => {
       try {
-        visitData.visit = await api(visitUrl(), { method: "PATCH", body: patch });
-        toast("Enregistré.");
+        const local = visitData.visit.local;
+        const sent = await submit({
+          kind: "visit-patch", label: `${visitTitle(visitData.visit)} · modification`, method: "PATCH",
+          url: local ? `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites/{{ref}}` : visitUrl(), body: patch, after: local || null,
+        });
+        if (sent.queued) Object.assign(visitData.visit, patch);
+        else (visitData.visit = sent.result), toast("Enregistré.");
       } catch (failure) {
         toast(failure.message, "error");
       }
@@ -1185,9 +1474,9 @@
             ? h("button", { type: "button", class: "tr-obs-photo", style: { backgroundImage: `url("${item.photoUrl}")` }, "aria-label": "Voir la photo", onclick: () => viewer({ url: item.photoUrl, caption: item.observation, lotName: item.lotName, at: item.at }) }, item.annotated ? h("span", { class: "tr-tile-tag", text: "Annotée" }) : null)
             : null,
           h("div", { class: "tr-obs-body" }, [
-            h("p", { class: "tr-obs-meta" }, [h("strong", { text: `N° ${number}` }), h("span", { class: `tr-level ${item.level}`, text: levelLabel(item.level) })]),
+            h("p", { class: "tr-obs-meta" }, [h("strong", { text: `N° ${number}` }), h("span", { class: `tr-level ${item.level}`, text: levelLabel(item.level) }), item.pending ? h("span", { class: "tr-level pending", text: item.pending }) : null]),
             h("p", { class: "tr-obs-text", text: item.observation }),
-            editable ? h("button", { type: "button", class: "tr-link", text: "Retirer", onclick: () => removeObservation(item) }) : null,
+            editable && !item.pending ? h("button", { type: "button", class: "tr-link", text: "Retirer", onclick: () => removeObservation(item) }) : null,
           ]),
         ]);
       })),
@@ -1217,7 +1506,9 @@
         h("strong", { text: "Aucune observation" }),
         h("p", { text: editable ? "Touchez « Observation » : choisissez le lot, décrivez, ajoutez la photo et annotez-la." : "Aucune observation relevée." }),
       ]),
-      editable ? h("div", { class: "tr-visit-close" }, [
+      editable && visit.local ? h("div", { class: "tr-visit-close" }, [
+        h("p", { class: "tr-field-hint", text: "Visite créée sans réseau : elle part avec ses observations dès que le réseau revient. La clôture et le PDF se font ensuite." }),
+      ]) : editable ? h("div", { class: "tr-visit-close" }, [
         h("button", { type: "button", class: "tr-btn primary wide", text: "Clôturer et créer le PDF", onclick: closeSheet }),
         h("p", { class: "tr-field-hint", text: "Le compte rendu est alors figé : plus d'ajout ni de modification." }),
       ]) : null,
@@ -1250,6 +1541,7 @@
   }
 
   function closeSheet() {
+    if (pendingFor("observation", (obs) => obs.meta.visit === String(visitData.visit.id)).length) return toast("Des observations attendent encore le réseau : clôturez une fois qu'elles sont envoyées.", "error");
     const count = visitData.items.length;
     sheet({
       title: "Clôturer la visite",
@@ -1335,15 +1627,20 @@
       submitLabel: "Ajouter",
       onSubmit: async () => {
         if (!observation.value.trim()) throw new Error("Décrivez l'observation.");
-        await api(visitUrl("/observations"), {
-          method: "POST",
+        const local = visitData.visit.local;
+        const sent = await submit({
+          kind: "observation", label: `Observation · ${observation.value.trim().slice(0, 60)}`,
+          url: local ? `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites/{{ref}}/observations` : visitUrl("/observations"),
+          after: local || null,
           body: {
             lotId: lot.value || null, level, observation: observation.value,
             ...(chosen?.source === "new" ? { photo: chosen.photo } : {}),
             ...(chosen?.source === "gallery" ? { photoId: chosen.id } : {}),
             ...(annotated ? { annotated: { name: "annotation.jpg", type: "image/jpeg", dataUrl: annotated.dataUrl }, annotations: annotated.annotations } : {}),
           },
+          meta: { visit: String(visitData.visit.id), lotId: lot.value || null, lotName: current.lots.find((item) => item.id === lot.value)?.name || "", photo: annotated?.dataUrl || (chosen?.source === "new" ? chosen.photo.dataUrl : chosen?.url) || null },
         });
+        if (sent.queued) return drawVisit();
         toast("Observation ajoutée.");
         await renderVisit(current.project.id, visitData.visit.id);
       },
@@ -1593,6 +1890,16 @@
         h("strong", { text: draft ? "Aucune réserve pour l'instant" : "Réception sans réserve" }),
         h("p", { text: draft ? (editable ? "Touchez « Réserve » pour chaque défaut constaté. Sans réserve, faites signer directement." : "Aucune réserve relevée.") : "Le client a accepté les travaux sans réserve." }),
       ]),
+      pendingFor("reserve").length ? h("section", { class: "tr-obs-group" }, [
+        h("h2", { class: "tr-section-title", text: "En attente d'envoi" }),
+        h("ol", { class: "tr-obs-list" }, pendingFor("reserve").map((item) => h("li", { class: "tr-obs todo" }, [
+          item.meta.photo ? h("span", { class: "tr-obs-photo", style: { backgroundImage: `url("${item.meta.photo}")` }, "aria-hidden": "true" }) : null,
+          h("div", { class: "tr-obs-body" }, [
+            h("p", { class: "tr-obs-meta" }, [h("strong", { text: item.meta.lotName }), h("span", { class: "tr-level pending", text: item.status === "error" ? `Refusée : ${item.error}` : "En attente d'envoi" })]),
+            h("p", { class: "tr-obs-text", text: item.body.description }),
+          ]),
+        ]))),
+      ]) : null,
       editable ? h("div", { class: "tr-visit-close" }, [
         h("button", { type: "button", class: "tr-btn primary wide", text: "Faire signer le PV au client", onclick: signReceptionSheet }),
         h("p", { class: "tr-field-hint", text: "Le PV est alors figé : plus d'ajout ni de modification. Le solde client devient exigible dans Paiements." }),
@@ -1743,7 +2050,13 @@
         if (!lot.value) throw new Error("Choisissez le lot concerné.");
         if (!description.value.trim()) throw new Error("Décrivez la réserve.");
         if (!photo.ready) throw new Error("Ajoutez la photo de la réserve.");
-        await api(recUrl("/reserves"), { method: "POST", body: { lotId: lot.value, description: description.value, dueOn: due.value || undefined, ...photo.payload() } });
+        const lotItem = current.lots.find((item) => item.id === lot.value);
+        const body = { lotId: lot.value, description: description.value, dueOn: due.value || undefined, ...photo.payload() };
+        const sent = await submit({
+          kind: "reserve", label: `Réserve · ${lotItem?.name || ""} · ${description.value.trim().slice(0, 50)}`, url: recUrl("/reserves"), body,
+          meta: { lotName: lotItem?.name || "", subcontractor: lotItem?.subcontractor || "", photo: body.annotated?.dataUrl || body.photo?.dataUrl || current.photos.find((item) => item.id === body.photoId)?.url || null },
+        });
+        if (sent.queued) return drawReception();
         await refreshAll("Réserve ajoutée.");
       },
     });
@@ -1798,6 +2111,7 @@
   }
 
   function signReceptionSheet() {
+    if (pendingFor("reserve").length) return toast("Des réserves attendent encore le réseau : faites signer une fois qu'elles sont envoyées, pour qu'elles figurent au PV.", "error");
     const count = recData.reserves.length;
     const name = h("input", { type: "text", maxlength: 120, required: true, value: recData.defaultSigner || "", autocomplete: "name" });
     const pad = signaturePad();
@@ -1881,15 +2195,20 @@
   }
 
   // ---------- Routage ----------
-  async function route() {
+  async function route(options) {
+    const keepScroll = options?.keepScroll === true;
+    const scrollY = window.scrollY;
     document.querySelectorAll(".tr-fab[data-rec]").forEach((node) => node.remove());
     const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|visites|reception|messages|photos|documents))?$/);
-    const visit = location.hash.match(/^#chantier\/([^/]+)\/visites\/(\d+)$/);
+    const visit = location.hash.match(/^#chantier\/([^/]+)\/visites\/(\d+|local-[0-9a-f-]{36})$/);
+    net.cachedAt = null;
+    drawNetBar();
+    await refreshPending();
     try {
       if (visit) await renderVisit(decodeURIComponent(visit[1]), visit[2]);
       else if (match) await renderDetail(decodeURIComponent(match[1]), match[2] || "avancement");
       else await renderList();
-      window.scrollTo({ top: 0 });
+      window.scrollTo({ top: keepScroll ? scrollY : 0 });
     } catch (failure) {
       fill(root, h("div", { class: "tr-empty-block" }, [
         h("strong", { text: "Impossible d'afficher cette page" }),
@@ -1900,5 +2219,5 @@
   }
 
   window.addEventListener("hashchange", route);
-  route();
+  route().then(() => sync());
 })();
