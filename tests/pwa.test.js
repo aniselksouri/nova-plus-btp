@@ -5,7 +5,20 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const vm = require("node:vm");
 const { startTestServer } = require("./helpers");
+
+// Charge sw.js dans un bac à sable et dit si une requête est prise en charge (respondWith) ou laissée au réseau.
+function routedBy(source) {
+  const listeners = {};
+  const self = { location: { origin: "https://nova.test" }, addEventListener: (type, fn) => (listeners[type] = fn), clients: { claim: () => Promise.resolve() }, skipWaiting: () => Promise.resolve() };
+  vm.runInNewContext(source, { self, caches: {}, fetch: () => Promise.reject(new Error("hors ligne")), URL, Headers: class {}, Response: class {}, console });
+  return (url, method = "GET") => {
+    let responded = false;
+    listeners.fetch({ request: { url: new URL(url, "https://nova.test").href, method, mode: "cors" }, respondWith: (promise) => ((responded = true), Promise.resolve(promise).catch(() => {})) });
+    return responded;
+  };
+}
 
 test("PWA : manifeste, icônes, service worker et page hors réseau accessibles sans session", async () => {
   const server = await startTestServer();
@@ -30,8 +43,15 @@ test("PWA : manifeste, icônes, service worker et page hors réseau accessibles 
     const worker = await client.get("/sw.js");
     assert.equal(worker.status, 200);
     assert.match(worker.headers.get("content-type"), /javascript/);
-    // Aucune réponse d'API ni écran n'est mis en cache : seules les navigations ont un repli.
-    assert.match(worker.data, /mode !== "navigate"/);
+    // Ce que le service worker prend en charge (mode hors connexion du terrain) : exécuté pour de bon.
+    const handled = routedBy(worker.data);
+    for (const url of ["/api/terrain/chantiers", "/api/terrain/chantiers/ch-1/visites", "/api/auth/me", "/uploads/photo.jpg", "/terrain.js", "/terrain.css", "/nav.js"]) {
+      assert.equal(handled(url), true, `${url} gardé pour le hors connexion`);
+    }
+    for (const url of ["/api/state", "/api/payments", "/api/quotes/1", "/api/admin/users", "/api/crm/leads", "/api/terrain/chantiers/ch-1/photos"]) {
+      assert.equal(handled(url, url.endsWith("/photos") ? "POST" : "GET"), false, `${url} jamais gardé`);
+    }
+    assert.equal(handled("https://ailleurs.test/api/terrain/chantiers"), false, "autre site jamais gardé");
 
     const offline = await client.get("/offline.html");
     assert.equal(offline.status, 200);
