@@ -125,7 +125,7 @@ test("réception : réserves par lot, PV signé et figé, levée par le ST valid
   assert.equal((await guest.post("/api/invite/reserve", { token: stToken, reserveId: st.reserves[0].id })).status, 400);
   ok(await guest.post("/api/invite/reserve", { token: stToken, reserveId: st.reserves[0].id, photo: { dataUrl: PNG }, note: "Raccord changé" }), 201);
   assert.equal((await guest.post("/api/invite/reserve", { token: stToken, reserveId: st.reserves[0].id, photo: { dataUrl: PNG } })).status, 409, "déjà déclarée");
-  assert.deepEqual(ok(await hans.get("/api/terrain/chantiers/ch-1")).reception, { status: "signed", open: 2, declared: 1, total: 2 });
+  assert.deepEqual(ok(await hans.get("/api/terrain/chantiers/ch-1")).reception, { status: "signed", open: 2, declared: 1, total: 2, toQualify: 0 });
   const plumbing = st.reserves[0].id;
   assert.equal((await hans.post(`${base}/reserves/${plumbing}/refuser`, {})).status, 400, "motif obligatoire");
   ok(await hans.post(`${base}/reserves/${plumbing}/refuser`, { note: "Ça goutte encore" }));

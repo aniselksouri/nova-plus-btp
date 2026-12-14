@@ -161,3 +161,9 @@ button, input, textarea { font: inherit; color: inherit; }
 .iv-signdoc:first-of-type { border-top: 0; }
 .iv-signdoc > div { display: grid; gap: 2px; }
 .iv-signdoc .iv-muted { font-size: 13px; }
+
+/* Garantie de parfait achèvement */
+.iv-warranty { display: grid; gap: 10px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line, #e3e5ec); }
+.iv-warranty h3 { margin: 0; font-size: 16px; line-height: 1.1; letter-spacing: -0.01em; }
+.iv-warranty > .iv-btn { justify-self: start; }
+.iv-muted.small { font-size: 12px; margin: 0; }

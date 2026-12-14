@@ -451,3 +451,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tr-wait-text { display: grid; flex: 1; min-width: 0; font-size: 13px; color: var(--tr-muted); }
 .tr-wait-text strong { color: var(--tr-ink); font-size: 14px; overflow-wrap: anywhere; }
 .tr-wait-text .warn { color: #9c1c27; }
+
+/* ---------- Parfait achèvement ---------- */
+.tr-warranty { display: grid; gap: 10px; margin: 22px 0 0; padding: 16px; border: 1px solid var(--tr-line); border-radius: var(--tr-radius); background: var(--tr-card); }
+.tr-warranty-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tr-warranty-head .tr-section-title { margin: 0; }
+.tr-warranty .tr-field-hint { margin: 0; }
+.tr-field[hidden] { display: none; }

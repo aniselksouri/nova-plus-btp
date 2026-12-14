@@ -428,7 +428,7 @@
       ["avancement", "Avancement", d.claims?.length || 0],
       ["planning", "Planning", 0],
       ["visites", "Visites", d.visits],
-      ["reception", "Réception", d.reception ? d.reception.declared || d.reception.open : 0],
+      ["reception", "Réception", d.reception ? (d.reception.declared + (d.reception.toQualify || 0)) || d.reception.open : 0],
       ["messages", "Messages", d.messagesUnread],
       ["photos", "Photos", d.photos.length],
       ["documents", "Docs", d.documents.length + (d.signatures?.total || 0)],
@@ -452,7 +452,7 @@
       ]),
       // Seuls les onglets restent fixés en haut : sur téléphone, l'écran reste au contenu.
       h("nav", { class: "tr-tabs", "aria-label": "Rubriques du chantier" }, tabs.map(([key, label, count]) =>
-        h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { class: key === "messages" || key === "avancement" || (key === "reception" && d.reception?.declared) ? "unread" : null, text: String(count) }) : null]))),
+        h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { class: key === "messages" || key === "avancement" || (key === "reception" && (d.reception?.declared || d.reception?.toQualify)) ? "unread" : null, text: String(count) }) : null]))),
       h("section", { class: "tr-content" }, content(d)),
       d.canWrite && tab === "visites" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Commencer une visite", onclick: newVisit }, [h("span", { "aria-hidden": "true", text: "+" }), "Visite"]) : null,
       d.canWrite && tab === "documents" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Faire signer un document", onclick: () => (sigData ? signSheet() : toast("Chargement des documents…")) }, [h("span", { "aria-hidden": "true", text: "+" }), "Faire signer"]) : null,
@@ -1890,6 +1890,7 @@
         h("strong", { text: draft ? "Aucune réserve pour l'instant" : "Réception sans réserve" }),
         h("p", { text: draft ? (editable ? "Touchez « Réserve » pour chaque défaut constaté. Sans réserve, faites signer directement." : "Aucune réserve relevée.") : "Le client a accepté les travaux sans réserve." }),
       ]),
+      !draft ? warrantySection() : null,
       pendingFor("reserve").length ? h("section", { class: "tr-obs-group" }, [
         h("h2", { class: "tr-section-title", text: "En attente d'envoi" }),
         h("ol", { class: "tr-obs-list" }, pendingFor("reserve").map((item) => h("li", { class: "tr-obs todo" }, [
@@ -1907,6 +1908,7 @@
       ]) : null,
     );
     if (editable) document.body.append(h("button", { class: "tr-fab", "data-rec": "", type: "button", "aria-label": "Ajouter une réserve", onclick: reserveSheet }, [h("span", { "aria-hidden": "true", text: "+" }), "Réserve"]));
+    if (!draft && canWrite && recData.warranty?.active) document.body.append(h("button", { class: "tr-fab", "data-rec": "", type: "button", "aria-label": "Saisir un désordre", onclick: defectSheet }, [h("span", { "aria-hidden": "true", text: "+" }), "Désordre"]));
   }
 
   function signedBlock(open) {
@@ -1936,7 +1938,7 @@
         !draft && last ? h("div", { class: "tr-rec-event" }, [
           last.photoUrl ? h("button", { type: "button", class: "tr-thumb", style: { backgroundImage: `url("${last.photoUrl}")` }, "aria-label": "Voir la photo de la levée", onclick: () => viewer({ url: last.photoUrl, caption: `Levée · ${reserve.description}`, by: last.by, at: last.at, note: last.note }) }) : null,
           h("span", {}, [
-            h("strong", { text: { declared: `${last.by} déclare la réserve levée`, rejected: `Levée refusée par ${last.by}`, lifted: `Levée validée par ${last.by}` }[last.event] }),
+            h("strong", { text: { declared: String(reserve.number).startsWith("D") ? `${last.by} déclare le désordre repris` : `${last.by} déclare la réserve levée`, rejected: `Levée refusée par ${last.by}`, lifted: `Levée validée par ${last.by}`, reported: `Signalé${last.by ? ` par ${last.by}` : ""}`, qualified: `À reprendre${last.by ? ` · qualifié par ${last.by}` : ""}` }[last.event] || "" }),
             h("span", { text: [dateFr(last.at, true), last.note].filter(Boolean).join(" · ") }),
           ]),
         ]) : null,
@@ -2137,11 +2139,129 @@
     });
   }
 
+  // ---------- Garantie de parfait achèvement ----------
+  // Un an après le PV : désordres signalés par le client (lien) ou saisis ici ; à qualifier (lot donc ST,
+  // délai) ou à classer hors garantie (motif vu du client), puis levés comme les réserves.
+  function warrantySection() {
+    const w = recData.warranty;
+    if (!w) return null;
+    const { canWrite } = recData;
+    const waiting = pendingFor("defect");
+    return h("section", { class: "tr-warranty" }, [
+      h("div", { class: "tr-warranty-head" }, [
+        h("h2", { class: "tr-section-title", text: "Parfait achèvement" }),
+        h("span", { class: `tr-chip ${w.active ? "live" : ""}`, text: w.active ? `Jusqu'au ${isoDay(w.endsOn)}` : `Terminée le ${isoDay(w.endsOn)}` }),
+      ]),
+      h("p", { class: "tr-field-hint", text: w.items.length || waiting.length
+        ? `${w.toQualify ? `${w.toQualify} désordre${w.toQualify > 1 ? "s" : ""} à qualifier · ` : ""}${w.open} en cours sur ${w.items.length}.`
+        : "Un an de garantie depuis le PV : le client signale un défaut par son lien, photo à l'appui. Vous le qualifiez (lot, délai) ou le classez hors garantie." }),
+      w.items.length ? h("ol", { class: "tr-obs-list" }, w.items.map((item) => (["reported", "refused"].includes(item.status) ? defectCard(item, canWrite) : reserveCard({ ...item, number: item.code }, { editable: false, canWrite, draft: false })))) : null,
+      waiting.length ? h("ol", { class: "tr-obs-list" }, waiting.map((item) => h("li", { class: "tr-obs todo" }, [
+        item.meta.photo ? h("span", { class: "tr-obs-photo", style: { backgroundImage: `url("${item.meta.photo}")` }, "aria-hidden": "true" }) : null,
+        h("div", { class: "tr-obs-body" }, [
+          h("p", { class: "tr-obs-meta" }, [h("strong", { text: "Désordre" }), h("span", { class: "tr-level pending", text: item.status === "error" ? `Refusé : ${item.error}` : "En attente d'envoi" })]),
+          h("p", { class: "tr-obs-text", text: item.body.description }),
+        ]),
+      ]))) : null,
+    ]);
+  }
+
+  function defectCard(item, canWrite) {
+    const refused = item.status === "refused";
+    return h("li", { class: `tr-obs ${refused ? "" : "urgent"}` }, [
+      h("button", { type: "button", class: "tr-obs-photo", style: { backgroundImage: `url("${item.photoUrl}")` }, "aria-label": "Voir la photo du désordre", onclick: () => viewer({ url: item.photoUrl, caption: item.description }) }),
+      h("div", { class: "tr-obs-body" }, [
+        h("p", { class: "tr-obs-meta" }, [
+          h("strong", { text: `N° ${item.code}` }),
+          h("span", { class: `tr-level ${refused ? "" : "urgent"}`, text: refused ? "Hors garantie" : "À qualifier" }),
+          h("span", { class: "tr-level", text: `${item.byClient ? "Client" : "Saisi"} · ${isoDay(item.reportedOn)}` }),
+        ]),
+        h("p", { class: "tr-obs-text", text: item.description }),
+        refused && item.refusal ? h("p", { class: "tr-field-hint", text: `Motif donné au client : ${item.refusal}` }) : null,
+        !refused && canWrite ? h("div", { class: "tr-claim-actions" }, [
+          h("button", { type: "button", class: "tr-btn small primary", text: "Qualifier", onclick: () => qualifySheet(item) }),
+          h("button", { type: "button", class: "tr-btn small ghost", text: "Hors garantie", onclick: () => refuseDefectSheet(item) }),
+        ]) : null,
+      ]),
+    ]);
+  }
+
+  const lotSelect = (placeholder) => h("select", {}, [h("option", { value: "", text: placeholder }), ...current.lots.map((lot) => h("option", { value: lot.id, text: lot.subcontractor ? `${lot.name} · ${lot.subcontractor}` : lot.name }))]);
+
+  function qualifySheet(item) {
+    const lot = lotSelect("Choisir le lot…");
+    const due = h("input", { type: "date", min: recData.today, value: isoAdd(recData.today, 30) });
+    const notify = h("input", { type: "checkbox", checked: true });
+    const note = h("textarea", { rows: 2, maxlength: 500, placeholder: "Facultatif : précisions pour le ST" });
+    sheet({
+      title: `Désordre ${item.code} : à reprendre`,
+      intro: item.description,
+      body: [
+        h("label", { class: "tr-field" }, [h("span", { text: "Lot concerné (désigne l'entreprise)" }), lot]),
+        h("label", { class: "tr-field" }, [h("span", { text: "À reprendre avant le" }), due]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Note" }), note]),
+        recData.emailReady ? h("label", { class: "tr-check" }, [notify, h("span", { text: "Prévenir le ST par e-mail" })]) : null,
+      ],
+      submitLabel: "Confirmer",
+      onSubmit: async () => {
+        if (!lot.value) throw new Error("Choisissez le lot concerné.");
+        await api(recUrl(`/desordres/${item.id}/qualifier`), { method: "POST", body: { lotId: lot.value, dueOn: due.value || undefined, note: note.value, notify: recData.emailReady && notify.checked } });
+        await refreshAll(`Désordre ${item.code} à reprendre.`);
+      },
+    });
+  }
+
+  function refuseDefectSheet(item) {
+    const note = h("textarea", { rows: 3, maxlength: 500, placeholder: "Usure normale, mauvais usage, hors travaux réalisés…" });
+    sheet({
+      title: `Désordre ${item.code} : hors garantie`,
+      intro: `${item.description} · Le client verra ce motif sur son lien.`,
+      body: h("label", { class: "tr-field" }, [h("span", { text: "Motif" }), note]),
+      submitLabel: "Classer hors garantie",
+      onSubmit: async () => {
+        if (!note.value.trim()) throw new Error("Indiquez le motif au client.");
+        await api(recUrl(`/desordres/${item.id}/hors-garantie`), { method: "POST", body: { note: note.value } });
+        await refreshAll(`Désordre ${item.code} classé hors garantie.`);
+      },
+    });
+  }
+
+  // Saisie par le chargé de projet (appel du client, constat) : avec le lot, le désordre est tout de suite à reprendre.
+  function defectSheet() {
+    const lot = lotSelect("Lot pas encore connu (à qualifier)");
+    const description = h("textarea", { rows: 3, maxlength: 1000, placeholder: "Le défaut, précisément (pièce, endroit)…" });
+    const reported = h("input", { type: "date", min: recData.warranty.startsOn, max: recData.today, value: recData.today });
+    const due = h("input", { type: "date", min: recData.today, value: isoAdd(recData.today, 30) });
+    const dueField = h("label", { class: "tr-field", hidden: true }, [h("span", { text: "À reprendre avant le" }), due]);
+    lot.addEventListener("change", () => (dueField.hidden = !lot.value));
+    const photo = annotatedPhotoField();
+    sheet({
+      title: "Nouveau désordre",
+      intro: "Garantie de parfait achèvement. La photo est obligatoire : le client la voit sur son lien.",
+      body: [
+        h("label", { class: "tr-field" }, [h("span", { text: "Désordre" }), description]),
+        h("div", { class: "tr-field" }, [h("span", { text: "Photo" }), photo.node]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Lot concerné" }), lot]),
+        dueField,
+        h("label", { class: "tr-field" }, [h("span", { text: "Signalé le" }), reported]),
+      ],
+      submitLabel: "Enregistrer",
+      onSubmit: async () => {
+        if (!description.value.trim()) throw new Error("Décrivez le désordre.");
+        if (!photo.ready) throw new Error("Ajoutez la photo du désordre.");
+        const body = { description: description.value, reportedOn: reported.value || undefined, ...(lot.value ? { lotId: lot.value, dueOn: due.value || undefined } : {}), ...photo.payload() };
+        const sent = await submit({ kind: "defect", label: `Désordre · ${description.value.trim().slice(0, 50)}`, url: recUrl("/desordres"), body, meta: { photo: body.annotated?.dataUrl || body.photo?.dataUrl || current.photos.find((item) => item.id === body.photoId)?.url || null } });
+        if (sent.queued) return drawReception();
+        await refreshAll("Désordre enregistré.");
+      },
+    });
+  }
+
   function liftSheet(reserve) {
     const photo = photoField("Photo de la réserve levée");
     const note = h("textarea", { rows: 2, maxlength: 500, placeholder: "Ce qui a été fait (facultatif)" });
     sheet({
-      title: `Lever la réserve n° ${reserve.number}`,
+      title: `Lever ${String(reserve.number).startsWith("D") ? "le désordre" : "la réserve"} n° ${reserve.number}`,
       intro: reserve.description,
       body: [photo.node, h("label", { class: "tr-field" }, [h("span", { text: "Note" }), note])],
       submitLabel: "Réserve levée",
@@ -2158,7 +2278,7 @@
     sheet({
       title: accept ? "Valider la levée ?" : "Refuser la levée ?",
       intro: accept
-        ? `Réserve n° ${reserve.number} levée, avec la photo du ST. Quand toutes ses réserves sont levées, son solde se débloque dans Paiements.`
+        ? (String(reserve.number).startsWith("D") ? `Désordre ${reserve.number} repris, avec la photo du ST. Le client le voit sur son lien.` : `Réserve n° ${reserve.number} levée, avec la photo du ST. Quand toutes ses réserves sont levées, son solde se débloque dans Paiements.`)
         : `La réserve n° ${reserve.number} redevient à lever. Le ST voit votre motif sur son lien.`,
       body: h("label", { class: "tr-field" }, [h("span", { text: accept ? "Commentaire" : "Motif" }), note]),
       submitLabel: accept ? "Valider" : "Refuser",
