@@ -32,7 +32,7 @@ const STATE = {
   suppliers: [],
 };
 
-test("terrain : paliers de 25 %, photo obligatoire, droits, et le bureau lit sans que le suivi soit réécrit", async (t) => {
+test("terrain : avancement libre de 0 à 100 %, photo obligatoire sur le terrain, saisie bureau sans photo, droits, et le suivi n'est pas réécrit", async (t) => {
   const server = await startTestServer({ stateJson: STATE, uploads: { "plan.pdf": "%PDF-1.4 plan" } });
   t.after(() => server.close());
   const admin = (await loggedInClient(server, { email: "patron@test.fr" })).client;
@@ -56,7 +56,9 @@ test("terrain : paliers de 25 %, photo obligatoire, droits, et le bureau lit san
 
   const url = "/api/terrain/chantiers/ch-1/lots/l2/avancement";
   assert.equal((await hans.post(url, { percent: 50 })).status, 400, "photo obligatoire");
-  assert.equal((await hans.post(url, { percent: 30, photo: { dataUrl: PNG } })).status, 400, "paliers de 25 % seulement");
+  assert.equal((await hans.post(url, { percent: 30.5, photo: { dataUrl: PNG } })).status, 400, "pourcentage entier");
+  assert.equal((await hans.post(url, { percent: 101, photo: { dataUrl: PNG } })).status, 400, "100 % au plus");
+  assert.equal((await secretaire.post(url, { percent: 50, source: "bureau" })).status, 403, "la saisie bureau garde les mêmes droits");
   assert.equal((await secretaire.post(url, { percent: 50, photo: { dataUrl: PNG } })).status, 403, "le bureau ne saisit pas l'avancement");
   assert.equal((await hans.post(url, { percent: 50, photo: { dataUrl: "data:text/plain;base64,aGVsbG8=" } })).status, 415);
   assert.equal((await hans.post(url, { percent: 50, photo: { dataUrl: `data:image/png;base64,${Buffer.from("pas une image").toString("base64")}` } })).status, 415);
@@ -91,9 +93,17 @@ test("terrain : paliers de 25 %, photo obligatoire, droits, et le bureau lit san
   assert.equal((await secretaire.post("/api/terrain/chantiers/ch-1/photos", { photo: { dataUrl: JPEG } })).status, 403);
   assert.equal((await hans.get("/api/terrain/chantiers/ch-inconnu")).status, 404);
 
+  // Retours HSM du 14/12 : depuis la fiche chantier, au pourcentage près et sans photo.
+  const office67 = ok(await hans.post("/api/terrain/chantiers/ch-1/lots/l1/avancement", { percent: 67, source: "bureau" }), 201);
+  assert.equal(office67.lotProgress, 67);
+  assert.equal(office67.photoId, null);
+  const plomberie = ok(await hans.get("/api/terrain/chantiers/ch-1")).lots.find((lot) => lot.id === "l1");
+  assert.deepEqual([plomberie.progress, plomberie.history[0].percent, plomberie.history[0].previous, plomberie.history[0].source, plomberie.history[0].photoUrl], [67, 67, 60, "bureau", null]);
+  assert.equal(ok(await hans.post("/api/terrain/chantiers/ch-1/lots/l1/avancement", { percent: 23, photo: { dataUrl: PNG } }), 201).lotProgress, 23, "terrain au pourcentage près");
+
   const [{ n: progressRows }] = await server.app.db.query("SELECT count(*)::int AS n FROM site_progress");
   const [{ n: photoRows }] = await server.app.db.query("SELECT count(*)::int AS n FROM site_photos");
-  assert.deepEqual([progressRows, photoRows], [1, 2]);
+  assert.deepEqual([progressRows, photoRows], [3, 3]);
 });
 
 test("terrain → Paiements : un palier d'avancement rend l'acompte suivant « à envoyer » pour la secrétaire", async (t) => {

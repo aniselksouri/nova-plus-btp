@@ -759,6 +759,58 @@ function projectProgress(project) {
   return total ? lots.reduce((sum, lot) => sum + lotProgress(lot) * Number(lot.sale), 0) / total : 0;
 }
 
+// Avancement depuis la fiche chantier (retours HSM du 14/12) : même historique que le terrain,
+// au pourcentage près et sans photo. Réservé aux rôles qui peuvent saisir sur le terrain.
+function canWriteProgress() {
+  return ["admin", "conducteur_travaux"].includes(window.NovaSession?.user?.role);
+}
+
+function previewLotProgress(row, value) {
+  if (!row) return;
+  const info = progressState(value);
+  const cell = row.querySelector('[data-row-field="progress"]');
+  if (cell) cell.textContent = `${value}%`;
+  const status = row.querySelector('[data-row-field="progressStatus"]');
+  if (status) status.textContent = info.label;
+  const control = row.querySelector(".progress-control");
+  if (control) {
+    control.style.setProperty("--progress", `${value}%`);
+    control.dataset.progressTone = info.tone;
+  }
+}
+
+async function saveLotProgressFromOffice(input) {
+  const project = activeProject();
+  const lot = project.lots.find((item) => item.id === input.dataset.lotId);
+  if (!lot) return;
+  const percent = Math.round(Number(input.value));
+  const before = lotProgress(lot);
+  if (percent === Math.round(before)) return;
+  input.disabled = true;
+  try {
+    const response = await fetch(`/api/terrain/chantiers/${encodeURIComponent(project.id)}/lots/${encodeURIComponent(lot.id)}/avancement`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ percent, source: "bureau" }),
+    });
+    if (response.status === 401) return window.NovaSession?.toLogin();
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || "Avancement non enregistré. Réessayez.");
+    lot.progress = percent;
+    saveState();
+  } catch (error) {
+    alert(error.message);
+    input.value = Math.round(before);
+    previewLotProgress(input.closest("tr"), Math.round(before));
+  } finally {
+    input.disabled = !canWriteProgress();
+    updateLotRow(input.closest("tr"), lot);
+    renderSummary();
+    renderProjects();
+  }
+}
+
 function progressState(progress) {
   if (progress >= 100) return { label: "Terminé", tone: "done" };
   if (progress >= 70) return { label: "Finalisation", tone: "high" };
@@ -931,6 +983,9 @@ function renderStBudget(lot) {
 function renderLots() {
   const project = activeProject();
   elements.lotsTable.innerHTML = "";
+  pruneDetailSelection(project);
+  // Lots en double (même nom au devis et à l'avenant, ou casse différente) : bouton « Fusionner » sur le second.
+  const twinNames = new Set(project.lots.filter((lot, index) => project.lots.findIndex((item) => lotKey(item.name) === lotKey(lot.name)) !== index).map((lot) => lot.id));
 
   project.lots.filter((lot) => includesSearch(lot.name, lot.source)).forEach((lot) => {
     const planned = plannedCost(lot);
@@ -952,6 +1007,7 @@ function renderLots() {
         <div class="lot-title-row">
           <strong>${escapeHtml(lot.name)}</strong>
           <span class="lot-title-actions">
+            ${twinNames.has(lot.id) ? `<button type="button" class="lot-merge-button" data-merge-lot="${lot.id}" aria-label="Fusionner ${escapeHtml(lot.name)} avec le lot du même nom">Fusionner</button>` : ""}
             <button type="button" data-rename-lot="${lot.id}" aria-label="Renommer ${escapeHtml(lot.name)}">Renommer</button>
             <button type="button" data-delete-lot="${lot.id}" aria-label="Supprimer ${escapeHtml(lot.name)}">Supprimer</button>
           </span>
@@ -965,8 +1021,8 @@ function renderLots() {
             <strong data-row-field="progress">${progress}%</strong>
             <span data-row-field="progressStatus">${progressInfo.label}</span>
           </div>
-          <input type="range" min="0" max="100" step="5" value="${progress}" data-lot-id="${lot.id}" data-lot-field="progress" aria-label="Avancement ${lot.name}" disabled title="L'avancement se met à jour sur le terrain, photo à l'appui." />
-          <a class="progress-terrain-link" href="/terrain.html#chantier/${encodeURIComponent(project.id)}">Mettre à jour sur le terrain</a>
+          <input type="range" min="0" max="100" step="1" value="${Math.round(progress)}" data-lot-id="${lot.id}" data-lot-field="progress" aria-label="Avancement ${escapeHtml(lot.name)}" ${canWriteProgress() ? 'title="Réglez l\'avancement : il est enregistré au relâchement."' : 'disabled title="Seuls le patron et les conducteurs de travaux mettent à jour l\'avancement."'} />
+          <a class="progress-terrain-link" href="/terrain.html#chantier/${encodeURIComponent(project.id)}">Avec photo, sur le terrain</a>
         </div>
       </td>
       <td class="number">${money(lot.sale)}</td>
@@ -1024,22 +1080,61 @@ function renderLots() {
     `;
     elements.lotsTable.appendChild(row);
   });
+  renderLineMoveBar();
+}
+
+// Lignes de devis cochées pour être déplacées ensemble (retours HSM du 14/12), et lots dont le détail
+// est ouvert : gardés d'un affichage à l'autre, jamais enregistrés.
+const selectedDetailLines = new Set();
+const openLotDetails = new Set();
+
+function detailSelectionKey(projectId, lotId, index) {
+  return `${projectId}|${lotId}|${index}`;
+}
+
+function pruneDetailSelection(project) {
+  [...selectedDetailLines].forEach((key) => {
+    const [projectId, lotId, index] = key.split("|");
+    const lot = project.lots.find((item) => item.id === lotId);
+    if (projectId !== project.id || !lot?.extractedLines?.[Number(index)]) selectedDetailLines.delete(key);
+  });
+}
+
+function selectedDetailRefs() {
+  return [...selectedDetailLines].map((key) => {
+    const [, lotId, index] = key.split("|");
+    return { lotId, index: Number(index) };
+  });
+}
+
+function renderLineMoveBar() {
+  const bar = document.querySelector("#lineMoveBar");
+  if (!bar) return;
+  const count = selectedDetailLines.size;
+  bar.hidden = count === 0;
+  if (!count) return;
+  document.querySelector("#lineMoveCount").textContent = `${count} ligne${count > 1 ? "s" : ""} sélectionnée${count > 1 ? "s" : ""}`;
+  const select = document.querySelector("#lineMoveTarget");
+  select.innerHTML = `<option value="">Choisir le lot…</option>${lotOptions("", activeProject().lots.map((item) => item.name))}`;
 }
 
 function renderLotDetails(lot) {
   if (!Array.isArray(lot.extractedLines) || !lot.extractedLines.length) return "";
+  const project = activeProject();
+  const projectLotNames = project.lots.map((item) => item.name);
   return `
-    <details class="lot-details">
+    <details class="lot-details" data-lot-details="${lot.id}"${openLotDetails.has(lot.id) ? " open" : ""}>
       <summary>${lot.extractedLines.length} ligne(s) du devis</summary>
       <div class="lot-detail-list">
         ${lot.extractedLines
           .map(
             (line, index) => `
               <div class="lot-detail-line">
+                <input type="checkbox" data-select-line="${lot.id}" data-line-index="${index}"${selectedDetailLines.has(detailSelectionKey(project.id, lot.id, index)) ? " checked" : ""} aria-label="Sélectionner la ligne ${escapeHtml(detailLineText(line))}" />
                 <span>${escapeHtml(detailLineText(line))}</span>
                 <strong>${money(line.amount)}</strong>
                 <select data-detail-lot-id="${lot.id}" data-detail-line-index="${index}" aria-label="Lot de la ligne ${escapeHtml(detailLineText(line))}">
-                  ${lotOptions(lot.name, activeProject().lots.filter((item) => (item.amendmentId || "") === (lot.amendmentId || "")).map((item) => item.name))}
+                  ${lotOptions(lot.name, projectLotNames)}
                 </select>
               </div>
             `
@@ -1381,7 +1476,7 @@ function renderPdf() {
       </div>
       <div class="import-edit-controls">
         <input type="number" step="0.01" aria-label="Montant HT ligne ${index + 1}" data-import-edit="amount" data-import-index="${index}" value="${Number(line.amount)}" />
-        <select data-import-line-index="${index}" aria-label="Lot ligne ${index + 1}">${lotOptions(line.lot, (state.pendingImport?.lines || state.extractedLines).map((item) => item.lot))}</select>
+        <select data-import-line-index="${index}" aria-label="Lot ligne ${index + 1}">${lotOptions(line.lot, importLotNames())}</select>
         <button type="button" class="upload-button compact" data-remove-import-line="${index}">Retirer</button>
       </div>`;
     elements.extractedLines.appendChild(item);
@@ -1445,13 +1540,41 @@ const NEW_LOT_VALUE = "__nouveau_lot__";
 
 function lotOptions(selectedLot, projectLotNames = []) {
   const option = (name) => `<option value="${escapeHtml(name)}"${name === selectedLot ? " selected" : ""}>${escapeHtml(name)}</option>`;
-  const own = [...new Set([selectedLot, ...projectLotNames].filter(Boolean))];
-  const others = [...new Set([...state.library.map((lot) => lot.name), "Moins-value", "Remise commerciale", "Frais chantier", "Gros oeuvre", "Électricité", "Plomberie", "Salle de bain", "Placo isolation", "Revêtements", "Menuiserie", "Peinture", "À classer"])].filter((name) => name && !own.includes(name));
+  const uniqueNames = (names) => {
+    const seen = new Set();
+    return names.filter((name) => {
+      const key = lotKey(name);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  const own = uniqueNames([selectedLot, ...projectLotNames]);
+  const ownKeys = new Set(own.map(lotKey));
+  const others = uniqueNames([...state.library.map((lot) => lot.name), "Moins-value", "Remise commerciale", "Frais chantier", "Gros oeuvre", "Électricité", "Plomberie", "Salle de bain", "Placo isolation", "Revêtements", "Menuiserie", "Peinture", "À classer"]).filter((name) => !ownKeys.has(lotKey(name)));
   return [
-    `<optgroup label="Lots de ce chantier">${own.map(option).join("")}</optgroup>`,
+    own.length ? `<optgroup label="Lots de ce chantier">${own.map(option).join("")}</optgroup>` : "",
     others.length ? `<optgroup label="Autres lots">${others.map(option).join("")}</optgroup>` : "",
     `<option value="${NEW_LOT_VALUE}">＋ Nouveau lot…</option>`,
   ].join("");
+}
+
+// Lots de la revue d'import : ceux des lignes lues et, pour un avenant, ceux du chantier visé.
+function importLotNames() {
+  const lines = state.pendingImport?.lines || state.extractedLines || [];
+  const target = state.pendingImport?.mode === "amendment" ? state.projects.find((item) => item.id === state.pendingImport.targetProjectId) : null;
+  return [...(target?.lots || []).map((lot) => lot.name), ...lines.map((item) => item.lot)];
+}
+
+// Clé de comparaison d'un nom de lot : sans casse, accents ni espaces superflus
+// (« GROS OEUVRE », « Gros oeuvre » et « Gros œuvre » désignent le même lot).
+function lotKey(name) {
+  return normalizeSpaces(String(name || "")).toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+function findLotByName(project, name, exceptId = "") {
+  const key = lotKey(name);
+  return key ? project.lots.find((lot) => lot.id !== exceptId && lotKey(lot.name) === key) || null : null;
 }
 
 // Nom de lot saisi par l'utilisateur : espaces nettoyés, 80 caractères au plus.
@@ -1484,6 +1607,56 @@ function renameProjectLot(project, lot, newName) {
     if (order.category === previous) order.category = newName;
   });
   state.extractedLines = project.lots.flatMap((item) => item.extractedLines || []);
+}
+
+function confirmAndMergeLots(project, lot, existing) {
+  const count = (lot.extractedLines || []).length;
+  if (!confirm(`Le lot « ${existing.name} » existe déjà sur ce chantier (${money(existing.sale)} HT).\n\nFusionner « ${lot.name} » dedans ? Ses ${count} ligne(s) de devis et ses montants (${money(lot.sale)} HT) y seront regroupés.`)) return false;
+  const problem = mergeProjectLots(project, lot, existing);
+  if (problem) {
+    alert(problem);
+    return false;
+  }
+  return true;
+}
+
+// Fusion de deux lots du même chantier (doublons « GROS OEUVRE » / « Gros oeuvre », remise du devis et
+// de l'avenant…) : lignes, montants et commandes rejoignent le lot gardé ; rien n'est perdu, la fusion est
+// notée sur le lot gardé (mergedFrom). Refusée si les deux lots ont un sous-traitant ou un avancement différent.
+function mergeProjectLots(project, source, target) {
+  if (source.subcontractorId && target.subcontractorId && source.subcontractorId !== target.subcontractorId) {
+    return `Les deux lots ont des sous-traitants différents (${subcontractorName(source.subcontractorId)} et ${subcontractorName(target.subcontractorId)}). Mettez le même sous-traitant, ou retirez-en un, avant de fusionner.`;
+  }
+  const sourceProgress = Math.round(lotProgress(source));
+  const targetProgress = Math.round(lotProgress(target));
+  if (sourceProgress > 0 && sourceProgress !== targetProgress) {
+    return `« ${source.name} » est à ${sourceProgress} % et « ${target.name} » à ${targetProgress} %. Mettez-les au même avancement avant de fusionner.`;
+  }
+  const sale = roundCurrency(Number(source.sale || 0) + Number(target.sale || 0));
+  const commercial = roundCurrency(commercialCost(source) + commercialCost(target));
+  const lines = Array.isArray(source.extractedLines) ? source.extractedLines : [];
+  lines.forEach((line) => {
+    line.lot = target.name;
+  });
+  target.extractedLines = [...(Array.isArray(target.extractedLines) ? target.extractedLines : []), ...lines];
+  ["material", "labor", "other", "planned"].forEach((field) => {
+    target[field] = roundCurrency(Number(target[field] || 0) + Number(source[field] || 0));
+  });
+  target.sale = sale;
+  target.commercial = commercial;
+  target.commercialRate = sale ? roundCurrency((commercial / sale) * 100) : commercialRate(target);
+  if (!target.subcontractorId && source.subcontractorId) {
+    target.subcontractorId = source.subcontractorId;
+    target.laborType = source.laborType;
+  }
+  if (target.extractedLines.length) target.source = summarizeExtractedGroup(target.extractedLines);
+  target.mergedFrom = [...(target.mergedFrom || []), { id: source.id, name: source.name, sale: Number(source.sale || 0), lines: lines.length, at: new Date().toISOString() }];
+  (project.supplyOrders || []).forEach((order) => {
+    if (order.category === source.name) order.category = target.name;
+  });
+  project.lots = project.lots.filter((lot) => lot.id !== source.id);
+  state.extractedLines = project.lots.flatMap((item) => item.extractedLines || []);
+  return "";
 }
 
 function renderBilling() {
@@ -2928,6 +3101,10 @@ function bindEvents() {
     if (!event.target.matches("input[data-lot-id]")) return;
     const lot = activeProject().lots.find((item) => item.id === event.target.dataset.lotId);
     const field = event.target.dataset.lotField || "real";
+    if (field === "progress") {
+      previewLotProgress(event.target.closest("tr"), Number(event.target.value));
+      return;
+    }
     lot[field] = Number(event.target.value);
     saveState();
     updateLotRow(event.target.closest("tr"), lot);
@@ -2936,7 +3113,41 @@ function bindEvents() {
     renderProjects();
   });
 
+  // Détail des lignes : reste ouvert après un déplacement ou une saisie.
+  elements.lotsTable.addEventListener("toggle", (event) => {
+    const details = event.target.closest?.("[data-lot-details]");
+    if (!details) return;
+    if (details.open) openLotDetails.add(details.dataset.lotDetails);
+    else openLotDetails.delete(details.dataset.lotDetails);
+  }, true);
+
+  document.querySelector("#lineMoveApply")?.addEventListener("click", () => {
+    const select = document.querySelector("#lineMoveTarget");
+    const lotName = select.value === NEW_LOT_VALUE ? askLotName("Nom du nouveau lot (les lignes y seront déplacées)") : select.value;
+    if (!lotName) {
+      if (select.value !== NEW_LOT_VALUE) alert("Choisissez le lot où déplacer les lignes.");
+      select.value = "";
+      return;
+    }
+    const project = activeProject();
+    const moved = moveDetailLines(project, selectedDetailRefs(), lotName);
+    selectedDetailLines.clear();
+    const target = findLotByName(project, lotName);
+    if (target) openLotDetails.add(target.id);
+    if (moved) saveState();
+    renderAll();
+  });
+
+  document.querySelector("#lineMoveClear")?.addEventListener("click", () => {
+    selectedDetailLines.clear();
+    renderLots();
+  });
+
   elements.lotsTable.addEventListener("change", (event) => {
+    if (event.target.matches('input[data-lot-field="progress"]')) {
+      saveLotProgressFromOffice(event.target);
+      return;
+    }
     if (!event.target.matches("select[data-lot-id]")) return;
     const lot = activeProject().lots.find((item) => item.id === event.target.dataset.lotId);
     if (!lot) return;
@@ -3002,12 +3213,27 @@ function bindEvents() {
       const lot = project.lots.find((item) => item.id === renameLotButton.dataset.renameLot);
       if (!lot) return;
       const name = askLotName(`Nouveau nom du lot « ${lot.name} »`, lot.name);
-      if (!name || name === lot.name) return;
-      if (project.lots.some((item) => item.id !== lot.id && item.name === name && (item.amendmentId || "") === (lot.amendmentId || ""))) {
-        alert(`Un lot « ${name} » existe déjà sur ce chantier. Pour regrouper, déplacez les lignes du devis vers ce lot.`);
+      if (!name) return;
+      const existing = findLotByName(project, name, lot.id);
+      if (existing) {
+        if (!confirmAndMergeLots(project, lot, existing)) return;
+      } else if (name !== lot.name) {
+        renameProjectLot(project, lot, name);
+      } else {
         return;
       }
-      renameProjectLot(project, lot, name);
+      saveState();
+      renderAll();
+      return;
+    }
+
+    const mergeLotButton = event.target.closest("[data-merge-lot]");
+    if (mergeLotButton) {
+      const project = activeProject();
+      const lot = project.lots.find((item) => item.id === mergeLotButton.dataset.mergeLot);
+      const existing = lot ? findLotByName(project, lot.name, lot.id) : null;
+      if (!existing || !confirmAndMergeLots(project, lot, existing)) return;
+      openLotDetails.add(existing.id);
       saveState();
       renderAll();
       return;
@@ -3260,12 +3486,21 @@ function bindEvents() {
       return;
     }
 
+    if (event.target.matches("[data-select-line]")) {
+      const key = detailSelectionKey(activeProject().id, event.target.dataset.selectLine, Number(event.target.dataset.lineIndex));
+      if (event.target.checked) selectedDetailLines.add(key);
+      else selectedDetailLines.delete(key);
+      renderLineMoveBar();
+      return;
+    }
+
     if (event.target.matches("[data-detail-lot-id]")) {
       const lotName = event.target.value === NEW_LOT_VALUE ? askLotName("Nom du nouveau lot (la ligne y sera déplacée)") : event.target.value;
       if (!lotName) {
         renderAll();
         return;
       }
+      selectedDetailLines.clear();
       reassignProjectDetailLine(event.target.dataset.detailLotId, Number(event.target.dataset.detailLineIndex), lotName);
       saveState();
       renderAll();
@@ -3694,8 +3929,25 @@ function validatePendingImport() {
     project = state.projects.find((item) => item.id === pending.targetProjectId);
     if (!project) { alert("Le chantier de cet avenant n’existe plus."); return; }
     const amendmentId = crypto.randomUUID();
-    project.lots.push(...buildLotsFromExtractedLines(pending.lines).map((lot) => ({ ...lot,
-      amendmentId, source: `Avenant ${pending.fileName} · ${lot.source}` })));
+    // Lots de l'avenant rangés dans les lots du chantier qui portent déjà ce nom (plus de « Remise
+    // commerciale » ou de « Plomberie » en double) ; les lignes gardent la trace de leur avenant.
+    buildLotsFromExtractedLines(pending.lines).forEach((lot) => {
+      lot.extractedLines.forEach((line) => {
+        line.amendmentId = amendmentId;
+      });
+      const existing = findLotByName(project, lot.name);
+      if (existing) {
+        const hadLines = Array.isArray(existing.extractedLines) && existing.extractedLines.length > 0;
+        lot.extractedLines.forEach((line) => {
+          line.lot = existing.name;
+        });
+        existing.extractedLines = [...(Array.isArray(existing.extractedLines) ? existing.extractedLines : []), ...lot.extractedLines];
+        existing.sale = roundCurrency(Number(existing.sale || 0) + Number(lot.sale || 0));
+        if (hadLines) existing.source = summarizeExtractedGroup(existing.extractedLines);
+      } else {
+        project.lots.push({ ...lot, amendmentId, source: `Avenant ${pending.fileName} · ${lot.source}` });
+      }
+    });
     project.amendments = [...(project.amendments || []), { id: amendmentId, fileName: pending.fileName, amount: total, createdAt: new Date().toISOString() }];
   } else {
     project = createProjectFromPdf(pending.fileName, pending.lines, pending.rawText);
@@ -4236,15 +4488,19 @@ function createProjectFromPdf(fileName, extractedLines = state.extractedLines, r
   };
 }
 
+// Un lot par nom, sans tenir compte des majuscules ni des accents : « GROS OEUVRE » et « Gros oeuvre »
+// d'un même devis forment un seul lot (le premier nom rencontré est gardé).
 function buildLotsFromExtractedLines(lines) {
   const groups = new Map();
   lines.forEach((line) => {
-    const lotName = line.lot || "À classer";
-    if (!groups.has(lotName)) groups.set(lotName, []);
-    groups.get(lotName).push(line);
+    const key = lotKey(line.lot || "À classer");
+    if (!groups.has(key)) groups.set(key, { name: line.lot || "À classer", lines: [] });
+    const group = groups.get(key);
+    line.lot = group.name;
+    group.lines.push(line);
   });
 
-  return [...groups.entries()].map(([lotName, group], index) => {
+  return [...groups.values()].map(({ name: lotName, lines: group }) => {
     const sale = group.reduce((sum, line) => sum + Number(line.amount || 0), 0);
     return {
       id: `pdf-lot-${crypto.randomUUID()}`,
@@ -4266,27 +4522,63 @@ function buildLotsFromExtractedLines(lines) {
 }
 
 function reassignProjectDetailLine(lotId, lineIndex, newLotName) {
-  const project = activeProject();
-  const source = project.lots.find((lot) => lot.id === lotId);
-  if (!source?.extractedLines?.[lineIndex] || !newLotName || source.name === newLotName) return;
-  const [line] = source.extractedLines.splice(lineIndex, 1);
-  line.lot = newLotName;
-  source.sale = roundCurrency(Number(source.sale || 0) - Number(line.amount || 0));
-  source.source = source.extractedLines.length ? summarizeExtractedGroup(source.extractedLines) : "Coûts conservés après reclassement";
-  let target = project.lots.find((lot) => lot.id !== source.id && lot.name === newLotName && lot.amendmentId === source.amendmentId && Array.isArray(lot.extractedLines));
+  return moveDetailLines(activeProject(), [{ lotId, index: lineIndex }], newLotName);
+}
+
+// Déplace une ou plusieurs lignes de devis vers un lot. Le lot visé est cherché parmi TOUS les lots du
+// chantier (devis initial et avenants), sans tenir compte des majuscules ni des accents : on ne crée un
+// lot que si aucun ne porte déjà ce nom. Un lot vidé n'est retiré que s'il n'a plus rien (ni montant,
+// ni coût, ni sous-traitant, ni avancement). Renvoie le nombre de lignes déplacées.
+function moveDetailLines(project, refs, newLotName) {
+  const name = normalizeSpaces(newLotName || "");
+  if (!name) return 0;
+  const existing = findLotByName(project, name);
+  const bySource = new Map();
+  refs.forEach(({ lotId, index }) => {
+    const source = project.lots.find((lot) => lot.id === lotId);
+    if (!source?.extractedLines?.[index] || source === existing) return;
+    if (!bySource.has(source)) bySource.set(source, new Set());
+    bySource.get(source).add(index);
+  });
+  const moved = [];
+  bySource.forEach((indexes, source) => {
+    // Retrait de la fin vers le début (les index restent justes), puis lignes remises dans l'ordre du devis.
+    const taken = [...indexes].sort((a, b) => b - a).map((index) => {
+      const [line] = source.extractedLines.splice(index, 1);
+      source.sale = roundCurrency(Number(source.sale || 0) - Number(line.amount || 0));
+      return { line, amendmentId: source.amendmentId || "" };
+    });
+    moved.push(...taken.reverse());
+    source.source = source.extractedLines.length ? summarizeExtractedGroup(source.extractedLines) : "Coûts conservés après reclassement";
+  });
+  if (!moved.length) return 0;
+  const lines = moved.map((item) => item.line);
+  const total = roundCurrency(lines.reduce((sum, line) => sum + Number(line.amount || 0), 0));
+  let target = existing;
   if (target) {
-    target.extractedLines.push(line);
-    target.sale = roundCurrency(Number(target.sale || 0) + Number(line.amount || 0));
-    target.source = summarizeExtractedGroup(target.extractedLines);
+    const hadLines = Array.isArray(target.extractedLines) && target.extractedLines.length > 0;
+    lines.forEach((line) => {
+      line.lot = target.name;
+    });
+    target.extractedLines = [...(Array.isArray(target.extractedLines) ? target.extractedLines : []), ...lines];
+    target.sale = roundCurrency(Number(target.sale || 0) + total);
+    if (hadLines) target.source = summarizeExtractedGroup(target.extractedLines);
   } else {
-    target = buildLotsFromExtractedLines([line])[0];
-    if (source.amendmentId) target.amendmentId = source.amendmentId;
+    lines.forEach((line) => {
+      line.lot = name;
+    });
+    target = buildLotsFromExtractedLines(lines)[0];
+    const amendments = [...new Set(moved.map((item) => item.amendmentId))];
+    if (amendments.length === 1 && amendments[0]) target.amendmentId = amendments[0];
     project.lots.push(target);
   }
-  if (!source.extractedLines.length && !source.sale && !realCost(source) && !plannedCost(source) && !source.subcontractorId) {
-    project.lots = project.lots.filter((lot) => lot.id !== source.id);
-  }
+  bySource.forEach((indexes, source) => {
+    if (!source.extractedLines.length && !Number(source.sale) && !realCost(source) && !plannedCost(source) && !source.subcontractorId && !lotProgress(source)) {
+      project.lots = project.lots.filter((lot) => lot.id !== source.id);
+    }
+  });
   state.extractedLines = project.lots.flatMap((lot) => lot.extractedLines || []);
+  return moved.length;
 }
 
 function detailLineKey(line) {
