@@ -46,6 +46,16 @@
   const GROUPS = [
     { items: [{ label: "Accueil", icon: "home", page: "/", hash: ["#accueil"], roles: ALL }] },
     {
+      // Nova Prod : le terrain (avancement, photos, visites, réception, liens ST et client), depuis le téléphone.
+      // En tête du menu pour qu'on le voie ; compteur = ce qui attend le chargé de projet.
+      title: "Terrain",
+      note: "Nova Prod",
+      items: [
+        { label: "Mes chantiers", icon: "camera", page: "/terrain.html", hash: [""], grants: ["terrain.read"], fresh: true, badge: { url: "/api/terrain/a-traiter", key: "total", grant: "terrain.write", title: "à traiter sur le terrain (avancements, réserves, désordres)" } },
+        { label: "Planning", icon: "gantt", page: "/planning.html", hash: [""], grants: ["terrain.read"] },
+      ],
+    },
+    {
       title: "Commercial",
       items: [
         { label: "Leads", icon: "leads", page: "/devis.html", hash: ["#pipeline", "#lead/"], grants: ["crm.read_all", "crm.read_own"] },
@@ -58,9 +68,6 @@
       title: "Chantiers",
       items: [
         { label: "Chantiers", icon: "site", page: "/", hash: ["#chantiers"], roles: ALL },
-        // Nova Prod : avancement par lot et photos, depuis le téléphone.
-        { label: "Terrain", icon: "camera", page: "/terrain.html", hash: [""], grants: ["terrain.read"] },
-        { label: "Planning", icon: "gantt", page: "/planning.html", hash: [""], grants: ["terrain.read"] },
         { label: "Calendrier", icon: "calendar", page: "/", hash: ["#calendrier"], roles: NOT_SALES },
         { label: "Documents chantier", icon: "folder", page: "/", hash: ["#documents"], roles: NOT_SALES },
         { label: "Devis PDF (historique)", icon: "pdf", page: "/", hash: ["#import-pdf"], roles: NOT_SALES },
@@ -136,6 +143,16 @@
       .join("");
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+  // « Nouveau » sur le terrain tant que la personne ne l'a pas ouvert depuis ce navigateur.
+  const SEEN_KEY = "nova-terrain-vu";
+  let seenTerrain = false;
+  try {
+    if (window.location.pathname === "/terrain.html") window.localStorage.setItem(SEEN_KEY, "1");
+    seenTerrain = window.localStorage.getItem(SEEN_KEY) === "1";
+  } catch {
+    seenTerrain = true;
+  }
+
   function render(me) {
     const nav = document.createElement("aside");
     nav.className = "nv-nav";
@@ -151,7 +168,7 @@
             (group) => `
           <div class="nv-group">
             ${group.title ? `<p class="nv-title">${escapeHtml(group.title)}${group.note ? ` <span>${escapeHtml(group.note)}</span>` : ""}</p>` : ""}
-            ${group.items.map((item) => `<a class="nv-item" href="${hrefOf(item)}" data-nv-key="${escapeHtml(item.label)}">${icon(item.icon)}<span>${escapeHtml(item.label)}</span></a>`).join("")}
+            ${group.items.map((item) => `<a class="nv-item" href="${hrefOf(item)}" data-nv-key="${escapeHtml(item.label)}">${icon(item.icon)}<span>${escapeHtml(item.label)}</span>${item.fresh && !seenTerrain ? '<em class="nv-new">Nouveau</em>' : ""}</a>`).join("")}
           </div>`,
           )
           .join("")}
@@ -178,9 +195,16 @@
       flat.filter((item) => item.badge && me.grants.includes(item.badge.grant)).forEach(async (item) => {
         const link = [...nav.querySelectorAll(".nv-item")].find((node) => node.dataset.nvKey === item.label);
         if (!link) return;
-        const count = await fetch(item.badge.url, { credentials: "same-origin", cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((data) => (data?.[item.badge.key] || []).length).catch(() => 0);
+        // La clé lue est une liste (on compte ses éléments) ou directement un nombre.
+        const count = await fetch(item.badge.url, { credentials: "same-origin", cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((data) => {
+          const value = data?.[item.badge.key];
+          return Array.isArray(value) ? value.length : Math.max(0, Number(value) || 0);
+        }).catch(() => 0);
         link.querySelector(".nv-badge")?.remove();
-        if (count) link.insertAdjacentHTML("beforeend", `<span class="nv-badge" title="${count} ${escapeHtml(item.badge.title)}">${count}</span>`);
+        if (count) {
+          link.querySelector(".nv-new")?.remove();
+          link.insertAdjacentHTML("beforeend", `<span class="nv-badge" title="${count} ${escapeHtml(item.badge.title)}">${count}</span>`);
+        }
       });
     refreshBadges();
     window.addEventListener("nova:approvals", refreshBadges);

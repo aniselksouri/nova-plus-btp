@@ -81,6 +81,8 @@
     }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw Object.assign(new Error(data.error || "Action impossible pour le moment."), { status: response.status, code: data.code });
+    // Une action réussie peut vider le compteur « à traiter » du menu : il se relit.
+    if (method !== "GET") window.dispatchEvent(new Event("nova:approvals"));
     return data;
   }
 
@@ -403,6 +405,7 @@
         h("span", { text: `${c.lots} lot${c.lots > 1 ? "s" : ""}` }),
         h("span", { text: c.photos ? `${c.photos} photo${c.photos > 1 ? "s" : ""}` : "Aucune photo" }),
         c.unread ? h("span", { class: "tr-chip unread", text: `${c.unread} message${c.unread > 1 ? "s" : ""}` }) : null,
+        c.todo ? h("span", { class: "tr-chip todo", text: `${c.todo} à traiter` }) : null,
       ]),
     ]);
   }
@@ -414,6 +417,16 @@
 
   // ---------- Fiche chantier ----------
   let current = null;
+
+  // Le bureau rouvre le dernier chantier choisi dans ce navigateur (nova-plus-ui-v1, app.js).
+  function openInOffice(projectId) {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem("nova-plus-ui-v1") || "{}");
+      window.localStorage.setItem("nova-plus-ui-v1", JSON.stringify({ ...saved, activeProjectId: projectId }));
+    } catch {
+      // Préférence d'affichage facultative : le bureau s'ouvre sur son dernier chantier.
+    }
+  }
 
   async function renderDetail(projectId, tab) {
     fill(root, h("p", { class: "tr-loading", text: "Chargement du chantier…" }));
@@ -448,7 +461,11 @@
         ]),
         h("div", { class: "tr-bar", role: "img", "aria-label": `Avancement global ${pct(d.progress)}` }, h("span", { style: { width: `${Math.min(100, d.progress)}%` } })),
         h("p", { class: "tr-bar-note", text: `Avancement global ${pct(d.progress)} · pondéré par le montant des lots` }),
-        d.canInvite ? h("button", { type: "button", class: "tr-share", onclick: linksSheet }, [h("span", { "aria-hidden": "true", text: "🔗" }), "Accès ST et client"]) : null,
+        h("div", { class: "tr-head-actions" }, [
+          d.canInvite ? h("button", { type: "button", class: "tr-share", onclick: linksSheet }, [h("span", { "aria-hidden": "true", text: "🔗" }), "Accès ST et client"]) : null,
+          // Même chantier côté bureau (montants, marge, commandes, facturation) : on rouvre la fiche du bureau.
+          h("a", { class: "tr-office", href: "/#chantiers", onclick: () => openInOffice(d.project.id) }, "Voir au bureau"),
+        ]),
       ]),
       // Seuls les onglets restent fixés en haut : sur téléphone, l'écran reste au contenu.
       h("nav", { class: "tr-tabs", "aria-label": "Rubriques du chantier" }, tabs.map(([key, label, count]) =>

@@ -318,6 +318,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ---------- Messages : un seul fil par chantier ---------- */
 .tr-tabs a span.unread, .tr-chip.unread { background: #d92d36; color: #fff; }
+.tr-chip.todo { background: #f59e0b; color: #1a1205; }
+.tr-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.tr-office { display: inline-flex; align-items: center; min-height: 40px; margin: 0 0 6px; color: var(--tr-muted, #5d616d); font-size: 13.5px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .tr-filters { display: flex; gap: 6px; margin: 14px -16px 4px; padding: 0 16px 4px; overflow-x: auto; scrollbar-width: none; }
 .tr-filter { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid var(--tr-line); border-radius: 999px; background: var(--tr-card); font-size: 14px; font-weight: 700; color: var(--tr-muted); cursor: pointer; }
 .tr-filter[aria-pressed="true"] { background: var(--tr-ink); border-color: var(--tr-ink); color: #fff; }

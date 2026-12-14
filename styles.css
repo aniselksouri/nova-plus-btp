@@ -3391,6 +3391,39 @@ td select:disabled {
 @media (prefers-reduced-motion: reduce) { .sync-banner { animation: none; } }
 
 /* Portefeuille (accueil) : tous les chantiers en cours et l'action à faire. */
+/* Accueil : carte Terrain · Nova Prod */
+.terrain-card { display: grid; gap: 16px; margin: 0 30px 20px; padding: 22px; border-radius: 20px; background: #12131a; color: #f4f5f8; box-shadow: var(--shadow-soft); }
+.terrain-card[hidden] { display: none; }
+.terrain-card .eyebrow { color: #8fbcff; }
+.terrain-card-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px 24px; }
+.terrain-card-head h3 { margin: 4px 0 0; font-size: 22px; font-weight: 800; line-height: 0.95; letter-spacing: -0.035em; }
+.terrain-card-sub { max-width: 560px; margin: 8px 0 0; color: #a6aab6; font-size: 13px; line-height: 1.4; }
+.terrain-open { display: inline-flex; align-items: center; min-height: 40px; padding: 0 18px; border-radius: 12px; background: var(--accent-3); color: #fff; font-size: 14px; font-weight: 760; text-decoration: none; transition: background-color 140ms ease; }
+.terrain-open::after { content: "→"; margin-left: 8px; }
+.terrain-open:hover { background: #2f7ff0; }
+.terrain-open:focus-visible, .terrain-todo:focus-visible { outline: 2px solid #8fbcff; outline-offset: 2px; }
+.terrain-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.terrain-stats p { display: grid; gap: 2px; margin: 0; padding: 12px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); }
+.terrain-stats strong { font-size: 28px; font-weight: 800; line-height: 0.9; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.terrain-stats span { color: #a6aab6; font-size: 12px; font-weight: 600; }
+.terrain-stats p.is-hot { background: #f59e0b; color: #1a1205; }
+.terrain-stats p.is-hot span { color: #3d2a05; }
+.terrain-todos { display: grid; gap: 6px; }
+.terrain-todo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); color: inherit; text-decoration: none; transition: background-color 140ms ease; }
+.terrain-todo:hover { background: rgba(255, 255, 255, 0.1); }
+.terrain-todo strong { font-weight: 760; }
+.terrain-todo span { color: #f7c56b; font-size: 13px; font-weight: 600; }
+.terrain-more, .terrain-calm { margin: 0; color: #a6aab6; font-size: 13px; }
+@media (max-width: 720px) {
+  .terrain-card { margin: 0 14px 16px; padding: 18px; }
+  .terrain-stats { grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .terrain-stats p { padding: 10px; }
+  .terrain-stats strong { font-size: 22px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-open, .terrain-todo { transition: none; }
+}
+
 .portfolio { margin: 0 30px 20px; padding: 22px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface-strong); box-shadow: var(--shadow-soft); }
 .portfolio-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 24px; margin-bottom: 14px; }
 .portfolio-head h3 { margin: 4px 0 0; font-size: 22px; font-weight: 800; line-height: 0.95; letter-spacing: -0.035em; }
