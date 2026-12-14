@@ -217,6 +217,8 @@
 
   // ---------- Réception : réserves (ST : les siennes, à lever ; client : le PV et leur état) ----------
   function reserveStatus(reserve) {
+    if (reserve.status === "reported") return h("span", { class: "iv-chip proposed", text: "En cours d'examen" });
+    if (reserve.status === "refused") return h("span", { class: "iv-chip", text: "Hors garantie" });
     if (reserve.status === "lifted") return h("span", { class: "iv-chip done", text: reserve.liftedAt ? `Levée le ${dateFr(reserve.liftedAt, { day: "numeric", month: "short" })}` : "Levée" });
     if (reserve.status === "declared") return h("span", { class: "iv-chip confirmed", text: "Levée en vérification" });
     return h("span", { class: `iv-chip ${reserve.late ? "late" : "proposed"}`, text: `${reserve.late ? "En retard · " : "Avant le "}${dateFr(reserve.dueOn, { day: "numeric", month: "short" })}` });
@@ -224,14 +226,15 @@
 
   function reserveItem(reserve, { st }) {
     return h("li", { class: "iv-reserve" }, [
-      h("button", { type: "button", class: "iv-reserve-photo", style: { backgroundImage: `url("${reserve.photoUrl}")` }, "aria-label": `Photo de la réserve n° ${reserve.number}`, onclick: () => viewer({ url: reserve.photoUrl, lotName: reserve.lotName, caption: reserve.description }) }),
+      h("button", { type: "button", class: "iv-reserve-photo", style: { backgroundImage: `url("${reserve.photoUrl}")` }, "aria-label": `Photo ${String(reserve.number).startsWith("D") ? "du désordre" : "de la réserve"} n° ${reserve.number}`, onclick: () => viewer({ url: reserve.photoUrl, lotName: reserve.lotName, caption: reserve.description }) }),
       h("div", { class: "iv-reserve-main" }, [
-        h("div", { class: "iv-lot-head" }, [h("strong", { text: `N° ${reserve.number} · ${reserve.lotName}` }), reserveStatus(reserve)]),
+        h("div", { class: "iv-lot-head" }, [h("strong", { text: [`N° ${reserve.number}`, reserve.lotName].filter(Boolean).join(" · ") }), reserveStatus(reserve)]),
         h("p", { text: reserve.description }),
-        reserve.refusal ? h("p", { class: "iv-claim no", text: `Levée non validée : ${reserve.refusal}` }) : null,
+        reserve.refusal ? h("p", { class: "iv-claim no", text: reserve.status === "refused" ? `Motif : ${reserve.refusal}` : `Levée non validée : ${reserve.refusal}` }) : null,
+        reserve.reportedOn && !st ? h("p", { class: "iv-muted small", text: `Signalé le ${dateFr(reserve.reportedOn)}` }) : null,
         reserve.status === "declared" && st ? h("p", { class: "iv-claim pending", text: "Déclarée levée : le chargé de projet vérifie votre photo." }) : null,
         reserve.liftPhotoUrl ? h("button", { type: "button", class: "iv-link", text: "Voir la photo de la levée", onclick: () => viewer({ url: reserve.liftPhotoUrl, lotName: reserve.lotName, caption: `Levée · ${reserve.description}` }) }) : null,
-        st && reserve.status === "open" ? h("button", { class: "iv-btn primary", type: "button", text: "Réserve levée", onclick: () => reserveSheet(reserve) }) : null,
+        st && reserve.status === "open" ? h("button", { class: "iv-btn primary", type: "button", text: String(reserve.number).startsWith("D") ? "Désordre repris" : "Réserve levée", onclick: () => reserveSheet(reserve) }) : null,
       ]),
     ]);
   }
@@ -251,7 +254,74 @@
         : `PV signé le ${dateFr(r.receivedOn)}${r.signerName ? ` par ${r.signerName}` : ""}. ${r.total ? `${done} réserve${done > 1 ? "s" : ""} levée${done > 1 ? "s" : ""} sur ${r.total}.` : "Travaux acceptés sans réserve."}` }),
       r.reserves.length ? h("ol", { class: "iv-reserves" }, r.reserves.map((reserve) => reserveItem(reserve, { st }))) : null,
       h("a", { class: "iv-doc", href: r.pdfUrl, target: "_blank", rel: "noopener" }, [h("span", { text: st ? "Mes réserves (état du jour)" : "Procès-verbal de réception signé" }), h("strong", { text: "PDF" })]),
+      warrantyBlock(r.warranty, st),
     ]);
+  }
+
+  // Garantie de parfait achèvement : un an après le PV. Le client signale un défaut, photo à l'appui ;
+  // le ST voit les désordres de ses lots une fois qualifiés et déclare leur reprise.
+  function warrantyBlock(w, st) {
+    if (!w || (st && !w.items.length)) return null;
+    const waiting = w.items.filter((item) => ["reported", "open", "declared"].includes(item.status)).length;
+    return h("section", { class: "iv-warranty" }, [
+      h("div", { class: "iv-lot-head" }, [
+        h("h3", { text: st ? "Désordres à reprendre" : "Garantie de parfait achèvement" }),
+        w.items.length ? h("span", { class: `iv-chip ${waiting ? "proposed" : "done"}`, text: waiting ? `${waiting} en cours` : "Tout est traité" }) : null,
+      ]),
+      h("p", { class: "iv-muted", text: st
+        ? "Signalés par le client pendant l'année de garantie : reprenez-les avant la date, puis déclarez la reprise avec une photo."
+        : w.active
+          ? `Jusqu'au ${dateFr(w.endsOn)}. Un défaut apparaît (fuite, fissure, porte qui frotte…) ? Signalez-le avec une photo : l'entreprise l'examine et revient vers vous.`
+          : `Terminée le ${dateFr(w.endsOn)}. Pour un problème, contactez directement l'entreprise.` }),
+      w.items.length ? h("ol", { class: "iv-reserves" }, w.items.map((item) => reserveItem(item, { st }))) : null,
+      w.canReport ? h("button", { class: "iv-btn primary", type: "button", text: "Signaler un défaut", onclick: defectSheet }) : null,
+    ]);
+  }
+
+  function defectSheet() {
+    let photo = null;
+    const error = h("p", { class: "iv-error", role: "alert" });
+    const preview = h("div", { class: "iv-shot" }, h("span", { text: "Photo obligatoire" }));
+    const description = h("textarea", { rows: 3, maxlength: 1000, placeholder: "Où, et ce que vous voyez : « fuite sous le lavabo de la salle de bain »…" });
+    const submit = h("button", { class: "iv-btn primary", type: "submit", text: "Envoyer le signalement" });
+    const overlay = h("div", { class: "iv-overlay", onclick: (event) => event.target === overlay && close() });
+    const close = () => overlay.remove();
+    const form = h("form", { class: "iv-sheet", "aria-label": "Signaler un défaut" }, [
+      h("h2", { text: "Signaler un défaut" }),
+      h("p", { class: "iv-muted", text: "Garantie de parfait achèvement : l'entreprise examine chaque signalement et vous répond ici." }),
+      description,
+      h("label", { class: "iv-btn iv-file" }, [
+        h("input", { type: "file", accept: "image/*", capture: "environment", class: "iv-hidden", onchange: async (event) => {
+          try {
+            photo = await readPhoto(event.target.files[0]);
+            fill(preview, h("img", { src: photo.dataUrl, alt: "Photo jointe" }));
+          } catch (failure) {
+            error.textContent = failure.message;
+          }
+        } }),
+        "📷 Photo du défaut",
+      ]),
+      preview, error,
+      h("div", { class: "iv-row" }, [h("button", { class: "iv-btn", type: "button", text: "Annuler", onclick: close }), submit]),
+    ]);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!description.value.trim()) return (error.textContent = "Décrivez le défaut constaté.");
+      if (!photo) return (error.textContent = "Ajoutez une photo du défaut.");
+      submit.disabled = true;
+      try {
+        await api("/api/invite/desordre", { description: description.value, photo });
+        close();
+        toast("Signalement envoyé. L'entreprise va l'examiner.");
+        await load();
+      } catch (failure) {
+        error.textContent = failure.message;
+        submit.disabled = false;
+      }
+    });
+    overlay.append(form);
+    document.body.append(overlay);
+    description.focus();
   }
 
   function reserveSheet(reserve) {
@@ -259,11 +329,12 @@
     const error = h("p", { class: "iv-error", role: "alert" });
     const preview = h("div", { class: "iv-shot" }, h("span", { text: "Photo obligatoire" }));
     const note = h("textarea", { rows: 2, maxlength: 500, placeholder: "Ce que vous avez fait (facultatif)" });
-    const submit = h("button", { class: "iv-btn primary", type: "submit", text: "Déclarer la réserve levée" });
+    const defect = String(reserve.number).startsWith("D");
+    const submit = h("button", { class: "iv-btn primary", type: "submit", text: defect ? "Déclarer le désordre repris" : "Déclarer la réserve levée" });
     const overlay = h("div", { class: "iv-overlay", onclick: (event) => event.target === overlay && close() });
     const close = () => overlay.remove();
-    const form = h("form", { class: "iv-sheet", "aria-label": `Réserve n° ${reserve.number}` }, [
-      h("h2", { text: `Réserve n° ${reserve.number}` }),
+    const form = h("form", { class: "iv-sheet", "aria-label": `${defect ? "Désordre" : "Réserve"} n° ${reserve.number}` }, [
+      h("h2", { text: `${defect ? "Désordre" : "Réserve"} n° ${reserve.number}` }),
       h("p", { class: "iv-muted", text: `${reserve.lotName} · ${reserve.description}` }),
       h("label", { class: "iv-btn iv-file" }, [
         h("input", { type: "file", accept: "image/*", capture: "environment", class: "iv-hidden", onchange: async (event) => {
@@ -274,7 +345,7 @@
             error.textContent = failure.message;
           }
         } }),
-        "📷 Photo de la réserve levée",
+        defect ? "📷 Photo après reprise" : "📷 Photo de la réserve levée",
       ]),
       preview, note, error,
       h("p", { class: "iv-muted", text: "Le chargé de projet vérifie votre photo avant de valider la levée." }),
@@ -287,7 +358,7 @@
       try {
         await api("/api/invite/reserve", { reserveId: reserve.id, photo, note: note.value });
         close();
-        toast("Levée déclarée. Le chargé de projet va vérifier.");
+        toast(defect ? "Reprise déclarée. Le chargé de projet va vérifier." : "Levée déclarée. Le chargé de projet va vérifier.");
         await load();
       } catch (failure) {
         error.textContent = failure.message;
