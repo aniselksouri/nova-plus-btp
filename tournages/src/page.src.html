@@ -352,6 +352,23 @@ h1 em{font-style:normal;color:var(--violet)}
 .next h3{margin:3px 0 4px;font-size:20px;font-weight:800;letter-spacing:-.035em;line-height:1.05}
 .rth{width:44px;aspect-ratio:4/5;object-fit:cover;border-radius:8px;background:var(--fill);display:block}
 .k.reel{background:var(--violet-soft);color:var(--violet)}
+/* Commentaires du feed */
+.k.cmn{background:var(--violet);color:var(--on-violet)}
+.igt .cmb{position:absolute;top:6px;left:6px;min-width:22px;height:22px;padding:0 7px;border-radius:999px;background:var(--violet);color:#fff;font-size:11.5px;font-weight:800;display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.rstate .k{margin-left:2px}
+.k.cmi{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+#tab-feed{position:relative}
+#tab-feed.has-new::after{content:"";position:absolute;top:7px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--violet);box-shadow:0 0 0 2px var(--card,#fff)}
+.cms{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.cm{padding:12px 14px;border-radius:16px;background:var(--fill)}
+.cm.new{background:var(--violet-soft);box-shadow:inset 0 0 0 1.5px var(--violet)}
+.cm-h{margin:0 0 4px;display:flex;align-items:baseline;gap:8px;font-size:13px;color:var(--muted)}
+.cm-h b{color:var(--ink);font-size:14px;letter-spacing:-.01em}
+.cm-h .cm-x{margin-left:auto;border:0;background:none;color:var(--faint);font-size:13px;padding:2px 4px;cursor:pointer}
+.cm-t{margin:0;font-size:15px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
+.cm-form{display:flex;gap:8px;align-items:flex-end}
+.cm-form textarea{flex:1;min-width:0;min-height:46px;max-height:160px;padding:12px 14px;border-radius:14px;border:0;background:var(--fill);font-size:16px;line-height:1.35;resize:vertical;color:var(--ink)}
+.cm-form .pill{flex:none}
 .pvw{display:flex;justify-content:center;background:#000;border-radius:16px;overflow:hidden}
 .pv{display:block;height:min(70vh,820px);max-width:100%;aspect-ratio:9/16;background:#000}
 .car{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;border-radius:16px;overscroll-behavior-x:contain}
@@ -553,6 +570,7 @@ function render(){
   $("btn-new").hidden=!canW()||S.view==="feed";
   $("tab-feed").hidden=!S.feedApi;
   $("cnt-feed").textContent=S.feed?S.feed.posts.length:"";
+  $("tab-feed").classList.toggle("has-new",!!S.feed&&posts().some(p=>unread(p)>0));
   renderBanner();
   if(S.view==="feed"&&S.feedApi){renderFeedHero();$("main").innerHTML=feedHTML();renderPost();return;}
   if(!S.loaded)return;
@@ -786,6 +804,42 @@ function lock(){document.documentElement.classList.toggle("locked",!!($("drawer-
 
 
 /* ---------- Feed Insta ---------- */
+/* Commentaires : stockés dans Nova+, « lu » retenu sur chaque téléphone. */
+const LU="px-feed-lu";
+function luGet(){try{return JSON.parse(localStorage.getItem(LU)||"{}")||{};}catch(e){return{};}}
+function luSet(o){try{localStorage.setItem(LU,JSON.stringify(o));}catch(e){}}
+const coms=p=>(S.feed&&S.feed.comments&&S.feed.comments[String(p.ordre)])||[];
+const isNew=(p,c,lu)=>c.auteur!==S.uid&&c.t>((lu||luGet())[p.ordre]||"");
+function unread(p){const lu=luGet();return coms(p).filter(c=>isNew(p,c,lu)).length;}
+function markRead(p){const cs=coms(p);if(!cs.length)return;const o=luGet(),last=cs[cs.length-1].t;if((o[p.ordre]||"")<last){o[p.ordre]=last;luSet(o);}}
+function cmWhen(t){const d=new Date(t),h=String(d.getHours()).padStart(2,"0")+"h"+String(d.getMinutes()).padStart(2,"0"),day=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");return(day===today()?"aujourd'hui":fmtS(day))+" à "+h;}
+const BUB='<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>';
+function cmBadge(p){const n=unread(p),t=coms(p).length;return n?'<span class="k cmn cmi" aria-label="'+plural(n,"commentaire")+' à lire">'+BUB+n+' à lire</span>':t?'<span class="k cmi" aria-label="'+plural(t,"commentaire")+'">'+BUB+t+'</span>':"";}
+function commentsHTML(p,fresh){
+  const cs=coms(p);
+  if(!cs.length)return'<p class="rmeta" style="margin:0 0 14px">Aucun commentaire pour l\'instant.</p>';
+  return'<div class="cms">'+cs.map(c=>'<div class="cm'+(fresh.has(c.id)?" new":"")+'"><p class="cm-h"><b>'+esc(c.auteur)+'</b><span>'+esc(cmWhen(c.t))+'</span>'+(c.auteur===S.uid?'<button type="button" class="cm-x" data-act="cm-del" data-id="'+esc(c.id)+'" data-o="'+p.ordre+'" aria-label="Supprimer mon commentaire">Supprimer</button>':'')+'</p><p class="cm-t">'+esc(c.texte)+'</p></div>').join("")+'</div>';
+}
+/* Les commentaires non lus restent surlignés tant que la fiche est ouverte. */
+let cmFresh={o:null,ids:new Set()};
+function refreshComments(p){
+  const l=$("cm-list");if(!l)return;
+  if(cmFresh.o!==p.ordre)cmFresh={o:p.ordre,ids:new Set()};
+  const lu=luGet();coms(p).forEach(c=>{if(isNew(p,c,lu))cmFresh.ids.add(c.id);});
+  l.innerHTML=commentsHTML(p,cmFresh.ids);markRead(p);
+}
+async function sendComment(o,btn){
+  const p=postBy(o),ta=$("cm-txt");if(!p||!ta)return;const txt=ta.value.trim();if(!txt){ta.focus();return;}
+  btn.disabled=true;
+  try{const c=await S.feedApi.comment(p.ordre,txt,S.uid||"");const all=S.feed.comments=S.feed.comments||{};(all[String(p.ordre)]=all[String(p.ordre)]||[]).push(c);ta.value="";refreshComments(p);toast("Commentaire envoyé");}
+  catch(e){toast("Le commentaire n'est pas parti. Vérifie ta connexion.",{err:true});}
+  btn.disabled=false;
+}
+async function delComment(id,o){
+  const p=postBy(o);if(!p||!confirm("Supprimer ton commentaire ?"))return;
+  try{await S.feedApi.uncomment(id);S.feed.comments[String(p.ordre)]=coms(p).filter(c=>c.id!==id);refreshComments(p);}
+  catch(e){toast("Suppression impossible pour l'instant.",{err:true});}
+}
 const FT={reel:"Reel",carrousel:"Carrousel","avant-apres":"Avant / Après"};
 const fsrc=(name,v)=>S.feedApi.src(name,v);
 const posts=()=>(S.feed&&S.feed.posts||[]).slice().sort((a,b)=>a.date.localeCompare(b.date)||a.ordre-b.ordre);
@@ -793,7 +847,7 @@ const postBy=o=>posts().find(p=>String(p.ordre)===String(o));
 function coverOf(p,big){if(!big&&p.thumb&&p.thumbV)return fsrc(p.thumb,p.thumbV);const m=p.media[0];if(!m)return null;if(m.kind==="video")return m.cover&&m.coverOk?fsrc(m.cover,m.coverV):null;return m.ok?fsrc(m.file,m.v):null;}
 function kindTag(p){return p.type==="reel"?'<span class="k reel">Reel</span>':'<span class="k">'+FT[p.type]+' · '+p.media.length+'</span>';}
 function when(p){const n=diff(today(),p.date);if(n<0)return{lv:"todo",t:"Date passée, le "+fmtS(p.date)};if(n===0)return{lv:"late",t:"À publier aujourd'hui"};if(n===1)return{lv:"soon",t:"À publier demain"};if(n<=3)return{lv:"soon",t:"Dans "+n+" jours"};return{lv:"plan",t:"Dans "+n+" jours"};}
-async function loadFeed(){try{S.feed=await S.feedApi.list();S.feedErr="";}catch(e){S.feedErr=e&&e.code==="revoked"?"Ton accès a changé. Recharge la page.":"Feed indisponible pour l'instant. Recharge la page.";}render();}
+async function loadFeed(quiet){try{const f=await S.feedApi.list();if(quiet&&S.feed&&JSON.stringify(f)===JSON.stringify(S.feed))return;S.feed=f;S.feedErr="";}catch(e){if(quiet)return;S.feedErr=e&&e.code==="revoked"?"Ton accès a changé. Recharge la page.":"Feed indisponible pour l'instant. Recharge la page.";}render();}
 function renderFeedHero(){
   const ps=posts(),t=today(),nx=ps.find(p=>p.date>=t);
   if(!S.feed){$("headline").innerHTML=S.feedErr?"Feed indisponible.":"Chargement du feed…";$("lede").innerHTML="";return;}
@@ -805,12 +859,12 @@ function tileHTML(p){
   const c=coverOf(p),past=p.date<today();
   return '<button type="button" class="igt'+(past?" past":"")+'" data-act="post" data-o="'+p.ordre+'" aria-label="'+esc(fmtLong(p.date)+" : "+p.titre)+'">'+
     (c?'<img src="'+esc(c)+'" alt="" loading="lazy" decoding="async">':'<span class="miss">'+esc(p.titre)+'</span>')+
-    (p.type==="reel"?I.play:I.stack)+'<span class="dt">'+fmtS(p.date)+'</span></button>';
+    (p.type==="reel"?I.play:I.stack)+'<span class="dt">'+fmtS(p.date)+'</span>'+(unread(p)?'<span class="cmb" aria-label="'+plural(unread(p),"commentaire")+' à lire">'+unread(p)+'</span>':'')+'</button>';
 }
 function postRowHTML(p){
   const w=when(p),c=coverOf(p),line=(p.description||"").split("\n")[0];
   return '<div class="row l-'+w.lv+'" role="button" tabindex="0" data-act="post" data-o="'+p.ordre+'">'+dateHTML(p.date)+
-    '<div class="rbody"><p class="rtitle"><span class="nm">'+esc(p.titre)+'</span>'+kindTag(p)+'</p><p class="rmeta">'+esc(line)+'</p><p class="rstate"><i class="dot"></i>'+esc(w.t)+(p.note?' <span class="rsub">· à vérifier</span>':'')+'</p></div>'+
+    '<div class="rbody"><p class="rtitle"><span class="nm">'+esc(p.titre)+'</span>'+kindTag(p)+'</p><p class="rmeta">'+esc(line)+'</p><p class="rstate"><i class="dot"></i>'+esc(w.t)+(p.note?' <span class="rsub">· à vérifier</span>':'')+cmBadge(p)+'</p></div>'+
     (c?'<img class="rth" src="'+esc(c)+'" alt="" loading="lazy">':'<span></span>')+I.chev+'</div>';
 }
 function feedHTML(){
@@ -820,7 +874,7 @@ function feedHTML(){
   const up=ps.filter(p=>p.date>=t),past=ps.filter(p=>p.date<t).reverse(),nx=up[0];
   const miss=ps.reduce((n,p)=>n+p.media.filter(m=>!m.ok).length,0);
   let h='<div class="feed-top"><section class="card ig" aria-label="Aperçu de la grille Instagram"><div class="igh"><div class="igav"><span>HSM</span></div><div><b>Habitat Sur Mesure</b><small>Aperçu de la grille, du plus récent au plus ancien</small></div></div><div class="igg">'+ps.slice().reverse().map(tileHTML).join("")+'</div></section><div class="feed-side">';
-  if(nx){const c=coverOf(nx),w=when(nx);h+='<button type="button" class="card next l-'+w.lv+'" data-act="post" data-o="'+nx.ordre+'">'+(c?'<img src="'+esc(c)+'" alt="">':'<span class="ph0"></span>')+'<div><p class="eyebrow">Prochain post · '+esc(fmtLong(nx.date))+'</p><h3>'+esc(nx.titre)+'</h3><p class="rstate"><i class="dot"></i>'+esc(w.t)+'</p></div></button>';}
+  if(nx){const c=coverOf(nx),w=when(nx);h+='<button type="button" class="card next l-'+w.lv+'" data-act="post" data-o="'+nx.ordre+'">'+(c?'<img src="'+esc(c)+'" alt="">':'<span class="ph0"></span>')+'<div><p class="eyebrow">Prochain post · '+esc(fmtLong(nx.date))+'</p><h3>'+esc(nx.titre)+'</h3><p class="rstate"><i class="dot"></i>'+esc(w.t)+(unread(nx)?'<span class="k cmn">'+plural(unread(nx),"commentaire")+' à lire</span>':'')+'</p></div></button>';}
   h+='<div class="fstat"><div><b>'+up.length+'</b><span>à publier</span></div><div><b>'+ps.filter(p=>p.type==="reel").length+'</b><span>reels</span></div><div><b>'+ps.reduce((n,p)=>n+(p.type==="reel"?0:p.media.length),0)+'</b><span>photos et slides</span></div></div>';
   if(miss)h+='<div class="banner warn"><p><strong>'+plural(miss,"média")+' pas encore en ligne.</strong> Anis doit les envoyer sur le serveur.</p></div>';
   h+='<p class="rmeta" style="white-space:normal;margin:0 4px">Touchez un post pour voir ses photos ou sa vidéo, copier la description et tout télécharger. « Prévu » ne publie rien sur Instagram : la mise en ligne se fait à la main.</p></div></div>';
@@ -832,8 +886,9 @@ function renderPost(){
   const root=$("post-root"),p=S.post!=null&&S.feed&&postBy(S.post);
   if(!p){if(root.innerHTML){root.innerHTML="";lock();}return;}
   const dr=root.querySelector(".drawer");
-  if(dr&&dr.dataset.o===String(p.ordre))return;
+  if(dr&&dr.dataset.o===String(p.ordre)){refreshComments(p);return;}
   root.innerHTML='<div class="scrim" data-act="post-close"></div><aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="po-title" data-o="'+p.ordre+'">'+postHTML(p)+'</aside>';lock();
+  refreshComments(p);
   const car=root.querySelector(".car");
   if(car)car.addEventListener("scroll",()=>{const i=Math.round(car.scrollLeft/Math.max(1,car.clientWidth+8));root.querySelectorAll(".cdots i").forEach((d,j)=>d.classList.toggle("on",j===i));const n=root.querySelector(".carnav span");if(n)n.textContent=(i+1)+" / "+p.media.length;},{passive:true});
   requestAnimationFrame(()=>{const d=root.querySelector(".drawer");if(d){d.scrollTop=0;d.querySelector(".close").focus({preventScroll:true});}});
@@ -852,6 +907,7 @@ function postHTML(p){
   }
   const tags=(p.description.match(/#[\p{L}\p{N}_]+/gu)||[]).length;
   h+='<section class="sec"><div class="phh" style="margin-bottom:12px">Description<button class="pill g sm" type="button" data-act="copy" data-txt="'+esc(p.description)+'">Copier</button></div><p class="msg">'+esc(p.description)+'</p><p class="desc-meta">'+[...p.description].length+' / 2 200 caractères · '+tags+' hashtags</p></section>';
+  h+='<section class="sec" id="cm-sec"><p class="cap">Commentaires</p><div id="cm-list"></div><div class="cm-form"><textarea id="cm-txt" rows="2" maxlength="2000" placeholder="Un retour sur ce post ? Écris-le ici." aria-label="Ton commentaire"></textarea><button class="pill v" type="button" data-act="cm-send" data-o="'+p.ordre+'">Envoyer</button></div></section>';
   h+='<section class="sec"><p class="cap">Publication</p><dl class="kv"><div><dt>Date</dt><dd>'+esc(fmtLong(p.date))+'</dd></div><div><dt>Format</dt><dd>'+esc(FT[p.type])+(p.type==="reel"?" · vidéo 9:16":" · "+p.media.length+" visuels 4:5")+'</dd></div><div><dt>Place</dt><dd>Post '+p.ordre+' du planning validé</dd></div></dl></section>';
   const ps=posts(),i=ps.indexOf(p),prev=ps[i-1],next=ps[i+1];
   h+='<div class="dfoot">'+(prev?'<button class="lnk mut" type="button" data-act="post" data-o="'+prev.ordre+'">← '+esc(fmtS(prev.date))+'</button>':'<span></span>')+(next?'<button class="lnk" type="button" data-act="post" data-o="'+next.ordre+'">'+esc(fmtS(next.date))+' : '+esc(next.titre)+' '+I.right+'</button>':'')+'</div>';
@@ -928,7 +984,9 @@ document.addEventListener("click",async ev=>{
         dr.querySelector(".close").focus({preventScroll:true});});break;
     case"close":S.openId=null;S.hl=null;renderDrawer();break;
     case"post":S.post=+b.dataset.o;$("post-root").innerHTML="";renderPost();break;
-    case"post-close":S.post=null;renderPost();break;
+    case"post-close":S.post=null;renderPost();render();break;
+    case"cm-send":sendComment(b.dataset.o,b);break;
+    case"cm-del":delComment(b.dataset.id,b.dataset.o);break;
     case"car":{const c=document.querySelector("#post-root .car");if(c)c.scrollBy({left:(+b.dataset.d)*(c.clientWidth+8),behavior:"smooth"});break;}
     case"new":openForm(null);break;
     case"edit":openForm(byId(id));break;
@@ -1038,6 +1096,8 @@ async function start(){
   }catch(e){clearTimeout(timer);S.fatal="Impossible de se connecter au suivi. Recharge la page.";render();}
 }
 S.lastDay=today();
+setInterval(()=>{if(S.feedApi&&document.visibilityState==="visible")loadFeed(true);},30000);
+document.addEventListener("visibilitychange",()=>{if(S.feedApi&&document.visibilityState==="visible")loadFeed(true);});
 setInterval(()=>{const t=today();if(t!==S.lastDay){S.lastDay=t;if(S.loaded&&!S.form)render();}},60000);
 render();
 if(window.claude&&typeof claude.use==="function")start();
