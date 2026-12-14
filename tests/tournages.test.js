@@ -178,3 +178,33 @@ test("tournages : lecture des plages demandées par le lecteur vidéo", () => {
   assert.equal(parseRange("", 100), null);
   assert.equal(parseRange("bytes=1-2,4-5", 100), null);
 });
+
+test("tournages : commentaires du feed, ajoutés avec la clé, rendus avec le feed, retirés sans être effacés", async (t) => {
+  const server = await startTestServer({ env: { NOVA_TOURNAGES_KEY: KEY }, stateJson: { projects } });
+  t.after(() => server.close());
+
+  const { posts, comments } = await (await api(server, "/api/tournages/feed")).json();
+  assert.deepEqual(comments, {}, "aucun commentaire au départ");
+  const ordre = String(posts[0].ordre);
+  const post = (path, payload, headers) => api(server, path, { method: "POST", body: JSON.stringify(payload), headers });
+
+  assert.equal((await post(`/api/tournages/feed/${ordre}/commentaires`, { texte: "Top", auteur: "Otar" }, { "X-Tournages-Key": "faux" })).status, 401);
+  assert.equal((await post(`/api/tournages/feed/${ordre}/commentaires`, { texte: "  ", auteur: "Otar" })).status, 400, "commentaire vide refusé");
+  assert.equal((await post("/api/tournages/feed/999/commentaires", { texte: "Top", auteur: "Otar" })).status, 404, "post inconnu");
+  assert.equal((await post(`/api/tournages/feed/${ordre}/commentaires`, { texte: "Top", auteur: "Otar" }, { Origin: "https://ailleurs.example" })).status, 403);
+
+  const first = await (await post(`/api/tournages/feed/${ordre}/commentaires`, { texte: " Changer la couverture <b>svp</b> ", auteur: "Otar" })).json();
+  assert.equal(first.comment.texte, "Changer la couverture <b>svp</b>");
+  assert.equal(first.comment.auteur, "Otar");
+  assert.match(first.comment.t, /^\d{4}-\d{2}-\d{2}T/);
+  await post(`/api/tournages/feed/${ordre}/commentaires`, { texte: "C'est fait", auteur: "Anis" });
+
+  let feed = await (await api(server, "/api/tournages/feed")).json();
+  assert.deepEqual(feed.comments[ordre].map((c) => c.auteur), ["Otar", "Anis"], "dans l'ordre d'envoi");
+
+  assert.equal((await api(server, `/api/tournages/feed/commentaires/${first.comment.id}`, { method: "DELETE" })).status, 200);
+  feed = await (await api(server, "/api/tournages/feed")).json();
+  assert.deepEqual(feed.comments[ordre].map((c) => c.texte), ["C'est fait"]);
+  const [kept] = await server.app.db.query("SELECT deleted FROM tournages_comments WHERE id = $1", [first.comment.id]);
+  assert.equal(kept.deleted, true, "gardé en base, marqué retiré");
+});

@@ -191,6 +191,9 @@
     list: () => call("GET", "/api/tournages/feed"),
     src: (name, v) => media(name, v ? "&v=" + encodeURIComponent(v) : ""),
     dl: (name) => media(name, "&dl=1"),
+    comment: (post, texte, auteur) =>
+      call("POST", "/api/tournages/feed/" + encodeURIComponent(post) + "/commentaires", { texte, auteur }).then((j) => j.comment),
+    uncomment: (id) => call("DELETE", "/api/tournages/feed/commentaires/" + encodeURIComponent(id)),
   };
 
   const caps = { db, user, assets, downloads, feed };
