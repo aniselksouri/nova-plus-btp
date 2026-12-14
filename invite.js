@@ -168,6 +168,12 @@
     const error = h("p", { class: "iv-error", role: "alert" });
     const steps = state.data.steps.filter((step) => step !== lot.progress && step > 0);
     const preview = h("div", { class: "iv-shot" }, h("span", { text: "Photo obligatoire" }));
+    const exact = h("input", { type: "number", min: 0, max: 100, step: 1, inputmode: "numeric", "aria-label": "Avancement exact en %" });
+    exact.addEventListener("input", () => {
+      const value = Math.round(Number(exact.value));
+      percent = exact.value === "" || !Number.isFinite(value) ? null : Math.max(0, Math.min(100, value));
+      form.querySelectorAll(".iv-steps button").forEach((b) => b.setAttribute("aria-checked", String(Number.parseInt(b.textContent, 10) === percent)));
+    });
     const note = h("textarea", { rows: 2, maxlength: 500, placeholder: "Précision (facultatif)" });
     const submit = h("button", { class: "iv-btn primary", type: "submit", text: "Envoyer la déclaration" });
     const overlay = h("div", { class: "iv-overlay", onclick: (event) => event.target === overlay && close() });
@@ -179,9 +185,12 @@
         type: "button", role: "radio", "aria-checked": "false", text: `${step} %`,
         onclick: (event) => {
           percent = step;
+          exact.value = step;
           form.querySelectorAll(".iv-steps button").forEach((b) => b.setAttribute("aria-checked", String(b === event.currentTarget)));
         },
       }))),
+      // Valeur exacte au pourcentage près (retours HSM du 14/12), en plus des raccourcis.
+      h("label", { class: "iv-exact" }, [h("span", { text: "ou valeur exacte" }), exact, h("span", { text: "%" })]),
       h("label", { class: "iv-btn iv-file" }, [
         h("input", { type: "file", accept: "image/*", capture: "environment", class: "iv-hidden", onchange: async (event) => {
           try {
@@ -199,6 +208,7 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (percent === null) return (error.textContent = "Choisissez le nouvel avancement.");
+      if (percent === Math.round(lot.progress)) return (error.textContent = `Le lot est déjà à ${percent} %.`);
       if (!photo) return (error.textContent = "Ajoutez une photo de l'avancement.");
       submit.disabled = true;
       try {
@@ -282,6 +292,12 @@
     let photo = null;
     const error = h("p", { class: "iv-error", role: "alert" });
     const preview = h("div", { class: "iv-shot" }, h("span", { text: "Photo obligatoire" }));
+    const exact = h("input", { type: "number", min: 0, max: 100, step: 1, inputmode: "numeric", "aria-label": "Avancement exact en %" });
+    exact.addEventListener("input", () => {
+      const value = Math.round(Number(exact.value));
+      percent = exact.value === "" || !Number.isFinite(value) ? null : Math.max(0, Math.min(100, value));
+      form.querySelectorAll(".iv-steps button").forEach((b) => b.setAttribute("aria-checked", String(Number.parseInt(b.textContent, 10) === percent)));
+    });
     const description = h("textarea", { rows: 3, maxlength: 1000, placeholder: "Où, et ce que vous voyez : « fuite sous le lavabo de la salle de bain »…" });
     const submit = h("button", { class: "iv-btn primary", type: "submit", text: "Envoyer le signalement" });
     const overlay = h("div", { class: "iv-overlay", onclick: (event) => event.target === overlay && close() });
@@ -328,6 +344,12 @@
     let photo = null;
     const error = h("p", { class: "iv-error", role: "alert" });
     const preview = h("div", { class: "iv-shot" }, h("span", { text: "Photo obligatoire" }));
+    const exact = h("input", { type: "number", min: 0, max: 100, step: 1, inputmode: "numeric", "aria-label": "Avancement exact en %" });
+    exact.addEventListener("input", () => {
+      const value = Math.round(Number(exact.value));
+      percent = exact.value === "" || !Number.isFinite(value) ? null : Math.max(0, Math.min(100, value));
+      form.querySelectorAll(".iv-steps button").forEach((b) => b.setAttribute("aria-checked", String(Number.parseInt(b.textContent, 10) === percent)));
+    });
     const note = h("textarea", { rows: 2, maxlength: 500, placeholder: "Ce que vous avez fait (facultatif)" });
     const defect = String(reserve.number).startsWith("D");
     const submit = h("button", { class: "iv-btn primary", type: "submit", text: defect ? "Déclarer le désordre repris" : "Déclarer la réserve levée" });

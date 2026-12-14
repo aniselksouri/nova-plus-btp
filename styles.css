@@ -3152,6 +3152,12 @@ td select:disabled {
   gap: 6px;
 }
 
+.lot-title-row .lot-merge-button {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
 .lot-title-row button {
   min-height: 26px;
   padding: 0 8px;
@@ -3182,7 +3188,7 @@ td select:disabled {
 
 .lot-detail-line {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) auto 150px;
+  grid-template-columns: auto minmax(180px, 1fr) auto 150px;
   gap: 8px;
   align-items: center;
   padding: 8px;
@@ -3200,6 +3206,67 @@ td select:disabled {
 .lot-detail-line strong {
   white-space: nowrap;
   font-size: 12px;
+}
+
+.lot-detail-line input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent, #2563eb);
+  cursor: pointer;
+}
+
+/* Déplacement de plusieurs lignes de devis d'un coup (retours HSM du 14/12). */
+.line-move-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px 10px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18);
+  transform: translateX(-50%);
+}
+
+.line-move-bar[hidden] {
+  display: none;
+}
+
+.line-move-bar strong {
+  white-space: nowrap;
+}
+
+.line-move-bar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.line-move-bar select {
+  min-width: 200px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.line-move-clear {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
 }
 
 @media (max-width: 1280px) {

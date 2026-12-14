@@ -1,7 +1,7 @@
 "use strict";
 
 // Nova Prod — le chantier sur le terrain (téléphone d'abord).
-// « Mes chantiers » → fiche chantier : Avancement (paliers de 25 %, photo obligatoire), Planning des lots
+// « Mes chantiers » → fiche chantier : Avancement (au pourcentage près, photo obligatoire), Planning des lots
 // et des ST (dates, confirmation, décalage de la suite, alertes), Visites (compte rendu PDF, photos
 // annotées), Messages (un seul fil, une audience par message), Photos, Documents.
 // L'interface est construite avec textContent (jamais de HTML venu des données).
@@ -481,13 +481,18 @@
             disabled: !d.canWrite || Math.round(lot.progress) === step,
             text: `${step}`,
             onclick: () => progressSheet(lot, step),
+          })).concat(h("button", {
+            type: "button", class: "tr-step tr-step-free", disabled: !d.canWrite, text: "Autre",
+            "aria-label": `Autre avancement pour ${lot.name}`, onclick: () => progressSheet(lot, Math.round(lot.progress)),
           }))),
-        last
+        last && last.photoUrl
           ? h("button", { type: "button", class: "tr-last", onclick: () => viewer({ url: last.photoUrl, caption: `${lot.name} : ${last.previous ?? 0} % → ${last.percent} %`, by: last.by, at: last.at, note: last.note }) }, [
               h("span", { class: "tr-thumb", style: { backgroundImage: `url("${last.photoUrl}")` }, "aria-hidden": "true" }),
               h("span", {}, [h("strong", { text: `${last.percent} % le ${dateFr(last.at, true)}` }), h("span", { text: [last.by, last.note].filter(Boolean).join(" · ") || "Photo à l'appui" })]),
             ])
-          : h("p", { class: "tr-lot-hint", text: lot.progress > 0 ? "Valeur reprise du bureau, pas encore de photo terrain." : "Pas encore commencé." }),
+          : last
+            ? h("p", { class: "tr-lot-hint", text: `${last.percent} % le ${dateFr(last.at, true)}, saisi au bureau${last.by ? ` par ${last.by}` : ""} (sans photo).` })
+            : h("p", { class: "tr-lot-hint", text: lot.progress > 0 ? "Valeur reprise du bureau, pas encore de photo terrain." : "Pas encore commencé." }),
         ...pendingFor("progress", (item) => item.meta.lotId === lot.id).map((item) => h("p", { class: "tr-pending-line" }, [
           h("span", { class: "tr-thumb", style: { backgroundImage: `url("${item.meta.photo}")` }, "aria-hidden": "true" }),
           h("span", {}, [h("strong", { text: `${item.meta.percent} % · en attente d'envoi` }), h("span", { text: `Saisi le ${dateFr(item.createdAt, true)} sans réseau` })]),
@@ -944,20 +949,36 @@
   }
 
   // ---------- Saisies ----------
-  function progressSheet(lot, step) {
+  // Avancement au pourcentage près (retours HSM du 14/12) : le raccourci choisi se règle au curseur.
+  function progressSheet(lot, initial) {
+    const before = Math.round(lot.progress);
+    let step = initial;
+    const readout = h("strong", { class: "tr-range-value", text: `${step} %` });
+    const range = h("input", { type: "range", min: 0, max: 100, step: 1, value: step, "aria-label": `Nouvel avancement ${lot.name}` });
+    const number = h("input", { type: "number", min: 0, max: 100, step: 1, value: step, inputmode: "numeric", "aria-label": "Avancement en %" });
+    const sync = (value) => {
+      step = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+      range.value = step;
+      number.value = step;
+      readout.textContent = `${step} %`;
+    };
+    range.addEventListener("input", () => sync(range.value));
+    number.addEventListener("change", () => sync(number.value));
     const photo = photoField("Prendre la photo du lot");
     const note = h("textarea", { rows: 2, maxlength: 500, placeholder: "Facultatif : réseaux posés, attente du placo…" });
     const internal = h("input", { type: "checkbox" });
     sheet({
-      title: `${lot.name} : ${Math.round(lot.progress)} % → ${step} %`,
+      title: `${lot.name} : ${before} % aujourd'hui`,
       intro: "Une photo à chaque changement : elle sert de preuve pour la facture d'acompte.",
       body: [
+        h("div", { class: "tr-range" }, [h("div", { class: "tr-range-head" }, [h("span", { text: "Nouvel avancement" }), readout]), range, h("label", { class: "tr-range-number" }, [h("span", { text: "Valeur exacte" }), number, h("span", { text: "%" })])]),
         photo.node,
         h("label", { class: "tr-field" }, [h("span", { text: "Commentaire" }), note]),
         h("label", { class: "tr-check" }, [internal, h("span", { text: "Photo interne (jamais montrée au client)" })]),
       ],
-      submitLabel: `Passer à ${step} %`,
+      submitLabel: "Enregistrer l'avancement",
       onSubmit: async () => {
+        if (step === before) throw new Error(`Le lot est déjà à ${before} %.`);
         if (!photo.value) throw new Error("Ajoutez la photo du lot avant d'enregistrer.");
         const sent = await submit({
           kind: "progress", label: `${lot.name} : ${step} %`,

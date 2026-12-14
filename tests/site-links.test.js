@@ -139,7 +139,8 @@ test("liens ST et client : fiche filtrée, confirmation, avancement à valider, 
   // Avancement déclaré : photo obligatoire, en attente, ne compte pas avant validation.
   const claim = (body) => guest.post("/api/invite/avancement", { token: stToken, lotId: "l1", ...body });
   assert.equal((await claim({ percent: 50 })).status, 400);
-  assert.equal((await claim({ percent: 33, photo: { dataUrl: PNG } })).status, 400);
+  assert.equal((await claim({ percent: 33.5, photo: { dataUrl: PNG } })).status, 400, "pourcentage entier");
+  assert.equal((await claim({ percent: 120, photo: { dataUrl: PNG } })).status, 400, "100 % au plus");
   assert.equal((await guest.post("/api/invite/avancement", { token: stToken, lotId: "l3", percent: 50, photo: { dataUrl: PNG } })).status, 404);
   ok(await claim({ percent: 50, photo: { dataUrl: PNG } }), 201);
   ok(await claim({ percent: 75, photo: { dataUrl: PNG }, note: "Reste les finitions" }), 201);

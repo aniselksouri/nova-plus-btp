@@ -191,6 +191,12 @@
             </form>
             <p class="small-note">Les remises et moins-values sont déduites du chiffre d’affaires et de la marge. Un pourcentage est calculé sur le total HT au moment de l’ajout.</p>
           </div>
+          <div id="lineMoveBar" class="line-move-bar" role="region" aria-label="Déplacer les lignes sélectionnées" hidden>
+            <strong id="lineMoveCount">0 ligne sélectionnée</strong>
+            <label>Déplacer vers <select id="lineMoveTarget"></select></label>
+            <button id="lineMoveApply" class="primary-button compact" type="button">Déplacer</button>
+            <button id="lineMoveClear" class="line-move-clear" type="button">Annuler</button>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
