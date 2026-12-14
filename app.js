@@ -4847,8 +4847,62 @@ function renderPortfolio() {
     : '<tr><td colspan="5" class="portfolio-empty">Aucun chantier en cours.</td></tr>';
 }
 
+// Accueil : carte « Terrain · Nova Prod » (ce qui attend le chargé de projet, activité de la semaine).
+// Lue au plus une fois par minute ; cachée si la personne n'a pas accès au terrain.
+const terrainSummary = { at: 0, data: null, pending: false };
+
+function renderTerrainCard() {
+  const box = document.querySelector("#terrainCard");
+  if (!box || !SERVER_STORAGE_ENABLED || state.activeView !== "dashboard") return;
+  if (Date.now() - terrainSummary.at > 60000 && !terrainSummary.pending) {
+    terrainSummary.pending = true;
+    fetch("/api/terrain/a-traiter", { credentials: "same-origin", cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null)
+      .then((data) => {
+        Object.assign(terrainSummary, { at: Date.now(), data, pending: false });
+        drawTerrainCard(box);
+      });
+  }
+  drawTerrainCard(box);
+}
+
+function drawTerrainCard(box) {
+  const data = terrainSummary.data;
+  box.hidden = !data;
+  if (!data) return;
+  const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  const detail = (item) => [
+    item.claims ? plural(item.claims, "avancement à valider", "avancements à valider") : "",
+    item.declared ? plural(item.declared, "réserve levée à vérifier", "réserves levées à vérifier") : "",
+    item.toQualify ? plural(item.toQualify, "désordre à qualifier", "désordres à qualifier") : "",
+  ].filter(Boolean).join(" · ");
+  const tabOf = (item) => (item.claims ? "" : "/reception");
+  const todo = data.items.slice(0, 4).map((item) => `
+    <a class="terrain-todo" href="/terrain.html#chantier/${encodeURIComponent(item.id)}${tabOf(item)}">
+      <strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(detail(item))}</span>
+    </a>`).join("");
+  const more = data.items.length > 4 ? `<p class="terrain-more">et ${plural(data.items.length - 4, "autre chantier", "autres chantiers")}</p>` : "";
+  box.innerHTML = `
+    <div class="terrain-card-head">
+      <div>
+        <p class="eyebrow">Terrain · Nova Prod</p>
+        <h3 id="terrainCardTitle">Ce qui se passe sur les chantiers</h3>
+        <p class="terrain-card-sub">Avancement, photos, visites, réception et accès ST et client, depuis le téléphone du chargé de projet.</p>
+      </div>
+      <a class="terrain-open" href="/terrain.html">Ouvrir le terrain</a>
+    </div>
+    <div class="terrain-stats">
+      <p class="${data.total ? "is-hot" : ""}"><strong>${data.total}</strong><span>à traiter</span></p>
+      <p><strong>${data.week.progress}</strong><span>avancement${data.week.progress > 1 ? "s" : ""} mis à jour · 7 jours</span></p>
+      <p><strong>${data.week.photos}</strong><span>photo${data.week.photos > 1 ? "s" : ""} · 7 jours</span></p>
+    </div>
+    ${todo ? `<div class="terrain-todos">${todo}${more}</div>` : `<p class="terrain-calm">Rien n'attend de validation sur le terrain.</p>`}`;
+}
+
 function renderAll() {
   renderNavigation();
+  renderTerrainCard();
   renderPortfolio();
   renderSettingsControls();
   renderProjectHeader();

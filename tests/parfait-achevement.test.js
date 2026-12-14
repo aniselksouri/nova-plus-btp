@@ -74,6 +74,12 @@ test("parfait achèvement : signalement client, qualification, hors garantie, re
   let st = ok(await guest.post("/api/invite/view", { token: stToken })).reception;
   assert.equal(st.warranty.items.length, 0, "le ST ne voit rien avant qualification");
   assert.equal(ok(await hans.get("/api/terrain/chantiers/ch-1")).reception.toQualify, 2);
+  // Accueil et menu : compteur « à traiter » du terrain (désordres à qualifier), réservé à qui voit le terrain.
+  let todo = ok(await hans.get("/api/terrain/a-traiter"));
+  assert.deepEqual([todo.total, todo.items.map((item) => [item.id, item.toQualify, item.claims, item.declared]), todo.sites], [2, [["ch-1", 2, 0, 0]], 1]);
+  assert.equal(ok(await hans.get("/api/terrain/chantiers")).chantiers[0].todo, 2);
+  const sales = (await loggedInClient(server, { email: "commerciale@test.fr", role: "commercial", name: "Léa" })).client;
+  assert.equal((await sales.get("/api/terrain/a-traiter")).status, 403);
 
   // Qualification : droits, lot obligatoire ; hors garantie : motif obligatoire, visible du client.
   assert.equal((await sarah.post(`${base}/desordres/${leak.id}/qualifier`, { lotId: "l1" })).status, 403);
@@ -99,11 +105,15 @@ test("parfait achèvement : signalement client, qualification, hors garantie, re
 
   // Reprise : le ST déclare, le chargé de projet valide ; il lève lui-même le désordre peinture.
   ok(await guest.post("/api/invite/reserve", { token: stToken, reserveId: leak.id, photo: { dataUrl: PNG }, note: "Joint refait" }), 201);
+  todo = ok(await hans.get("/api/terrain/a-traiter"));
+  assert.deepEqual([todo.total, todo.items[0].declared], [1, 1], "reprise déclarée par le ST : à vérifier");
   ok(await hans.post(`${base}/reserves/${leak.id}/valider`, {}));
   ok(await hans.post(`${base}/reserves/${paint.id}/lever`, { photo: { dataUrl: PNG } }));
   data = ok(await hans.get(base));
   assert.deepEqual(data.warranty.items.map((item) => item.status), ["lifted", "refused", "lifted"]);
   assert.equal(data.reserves.length, 1, "PV : toujours une seule réserve");
+  todo = ok(await hans.get("/api/terrain/a-traiter"));
+  assert.deepEqual([todo.total, todo.items.length], [0, 0]);
 
   // Paiements ne lit que les réserves du PV.
   const status = (await receptionStatus(server.app.db, ["ch-1"])).get("ch-1");

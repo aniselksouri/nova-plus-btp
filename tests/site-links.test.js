@@ -147,6 +147,7 @@ test("liens ST et client : fiche filtrée, confirmation, avancement à valider, 
   let detail = ok(await hans.get(base));
   assert.deepEqual(detail.claims.map((c) => [c.lotName, c.percent, c.by, c.note]), [["Plomberie", 75, "Plomberie Dupont", "Reste les finitions"]], "la 2e déclaration remplace la 1re");
   assert.equal(detail.lots.find((lot) => lot.id === "l1").progress, 60, "pas encore compté");
+  assert.deepEqual(ok(await hans.get("/api/terrain/a-traiter")).items.map((item) => [item.claims, item.total]), [[1, 1]], "une seule déclaration à valider (la 2e remplace la 1re)");
   assert.equal((await sarah.post(`${base}/declarations/${detail.claims[0].id}/valider`, {})).status, 403);
   const accepted = ok(await hans.post(`${base}/declarations/${detail.claims[0].id}/valider`, {}));
   assert.equal(accepted.lotProgress, 75);
@@ -155,6 +156,7 @@ test("liens ST et client : fiche filtrée, confirmation, avancement à valider, 
   assert.equal(detail.lots.find((lot) => lot.id === "l1").progress, 75);
   assert.equal(detail.claims.length, 0);
   assert.equal(ok(await view(stToken)).lots[0].claim.status, "accepted");
+  assert.equal(ok(await hans.get("/api/terrain/a-traiter")).total, 0);
 
   ok(await claim({ percent: 100, photo: { dataUrl: PNG } }), 201);
   const pending = ok(await hans.get(base)).claims[0];

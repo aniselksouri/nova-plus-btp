@@ -71,4 +71,7 @@ body.nv-shell { padding-left: 248px; }
   body.nv-shell { padding-left: 0; }
 }
 
+.nv-new { flex: none; margin-left: auto; padding: 1px 6px; border-radius: 999px; background: rgba(72, 150, 251, 0.18); color: #9cc6ff; font-size: 10px; font-style: normal; font-weight: 760; }
+.nv-item:has(.nv-new) { gap: 9px; }
+.nv-item:has(.nv-new) span { white-space: nowrap; }
 .nv-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #f59e0b; color: #1a1205; font-size: 11.5px; font-weight: 800; line-height: 20px; text-align: center; }
