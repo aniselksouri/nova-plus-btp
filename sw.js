@@ -94,6 +94,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(networkFirst(request, SHELL));
     return;
   }
+  // Import Visuary : toujours en direct (liste du moment, PDF lourd), jamais gardé sur le téléphone.
+  if (url.pathname.includes("/plans/visuary")) return;
   if (url.pathname.startsWith("/api/terrain/chantiers") || url.pathname === "/api/auth/me") {
     event.respondWith(networkFirst(request, DATA, { stamp: true }));
     return;

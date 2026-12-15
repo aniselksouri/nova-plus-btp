@@ -33,7 +33,7 @@ Sources : cahier Nova Prod d'Otar (30/09/2026) et cahier Nova+ (§ 7, § 11).
 | Lot terminé → paiement ST | Oui (échéances ST) | **Paiements** | Rien, c'est le déclencheur prévu depuis la phase 2 |
 | Tableau de bord | Accueil + Vue patron | **Existant** | Colonnes %, retard, prochaine facture. ✅ (15/12/2026, accueil : colonne « Retard » lue dans le planning (lots dont la fin prévue est passée, « Pas planifié », « Réceptionné ») ; colonne « Prochaine facture » (montant HT et déclencheur) ; l'échéancier suit la règle de Paiements, partagée dans `lib/billing-steps.js` : acompte à sa date, situations au palier d'avancement, solde au PV signé. « Facture en retard » ne sonne plus sur une date théorique : 21 chantiers en rouge en prod avant, 3 vrais retards d'acompte et 2 factures à envoyer après ; date dépassée sans palier atteint → « Avancement à vérifier » ou « Réception à prévoir ». Devis non signé : rien à facturer. Vue patron inchangée : elle ne lit que les devis du module Devis) |
 | Reportage photo | — | **Une seule galerie par chantier** | Photo d'avancement, de réserve ou de visite = la même photo, étiquetée (lot, pièce, interne/visible client) |
-| Plans Visuary, photo par pièce | — | Galerie du chantier (étiquette « pièce ») | Prod 2, après lecture de la doc API |
+| Plans Visuary, photo par pièce | — | Onglet « Plans » du chantier (pièce sur les photos) | ✅ Import Visuary par l'API publique, bouton dans « Ajouter un plan » |
 | **Socle Archireport** : compte rendu de visite (observations, photos annotées, avancement), PDF envoyé au client et aux ST | — | **Bouton « Visite » de la fiche chantier** | Une visite = une sélection de photos et d'observations du chantier. Chaque observation est attribuée à un lot, donc au ST. PDF en un clic, envoyé par Brevo. Annotation (flèche, texte) directement sur la photo |
 | Signatures à distance | **Oui (moteur en prod)** | **Moteur Nova+ unique** | Sur le terrain : un bouton « Faire signer » sur un document. Pas de module signature |
 | Blocage commande menuiserie sans plan signé | Commandes | Bureau | Une règle sur la commande, pas un écran |
@@ -112,7 +112,7 @@ Sources : cahier Nova Prod d'Otar (30/09/2026) et cahier Nova+ (§ 7, § 11).
 - ✅ Nova Prod visible depuis le bureau : PR #25, en production le 14/12/2026.
   Détail : constat du 14/12, le bureau ne voyait pas Nova Prod (une ligne « Terrain » perdue dans le menu). Groupe « Terrain · Nova Prod » en tête du menu (Mes chantiers, Planning), étiquette « Nouveau » jusqu'à la première visite, compteur « à traiter » (avancements déclarés par un ST, réserves déclarées levées, désordres à qualifier) qui se relit après chaque action ; carte « Terrain · Nova Prod » sur l'accueil du bureau (à traiter, activité des 7 derniers jours, chantiers concernés avec lien direct) ; pastille « à traiter » sur chaque chantier du terrain ; lien « Voir au bureau » sur la fiche terrain. Aucune adresse changée, aucune migration, lecture seule (`GET /api/terrain/a-traiter`). Le conducteur arrivait déjà sur le terrain à la connexion. Limite connue (antérieure) : l'accueil du bureau n'est pas prévu pour les écrans étroits.
 - ✅ Plans du logement (15/12/2026, socle Archireport, sans attendre Visuary) : onglet « Plans » du chantier, un plan par niveau. Import direct du PDF de l'architecte (lu sur le téléphone avec pdf.js, choix de la page, rotation), d'une photo ou d'une capture ; origine obligatoire (architecte, client, relevé, Visuary) avec auteur/indice, PDF d'origine gardé tel quel. Observations, réserves et désordres placés au doigt avec loupe de visée et zoom à deux doigts, rattachés à une pièce ; pièce aussi sur les photos. Onglet : filtres (à traiter, réserves, désordres, observations), points numérotés et listés par pièce, visionneuse plein écran avec point précédent/suivant. PDF (compte rendu, PV, extrait ST) : page plan en paysage si besoin, origine du plan, pastilles numérotées et légende ; au-delà d'une douzaine de points, liste complète sur la page suivante. Plan retiré = marqué, jamais effacé. Migration 026, table site_plans dans la sauvegarde.
-- Visuary : import automatique des plans depuis Visuary, après lecture de la doc API (les plans s'ajoutent aujourd'hui à la main).
+- ✅ Import Visuary (15/12/2026, branche `feature/import-visuary`, pas en production) : bouton « Importer depuis Visuary » dans « Ajouter un plan », par l'API publique de Visuary (dev.visuary.com), en lecture seule. On choisit le plan du compte Visuary de l'entreprise, plan coté ou plan 2D, un niveau ou tous ; le PDF arrive sur le téléphone comme un PDF d'architecte (page, rotation), origine « Visuary » remplie (nom et n° du plan, type, version) et PDF d'origine gardé. Plan déjà importé ou modifié dans Visuary depuis l'import : signalé dans la liste. Jeton personnel Visuary dans la variable `VISUARY_TOKEN` (jamais envoyé au téléphone) ; sans jeton, le bouton n'apparaît pas. Aucune migration. Limites : pas de mise à jour automatique (Visuary n'a pas de webhook : on réimporte) ; la liste des pièces et surfaces (export CSV) demande l'abonnement Intégral et n'est pas reprise ; essai sur staging avec le vrai jeton HSM le 15/12/2026 : liste des plans OK (30 plans, formats conformes à la doc), mais tous les exports (PDF, SVG, DXF, plan coté) refusés par Visuary, « subscription required for this export » : le compte relié n'a pas l'abonnement qui ouvre les exports. Nova+ l'affiche tel quel. À régler chez Visuary avant la mise en production.
 - ✅ Hors connexion : la fiche chantier et ses rubriques s'ouvrent sans réseau (dernière version vue, datée par un bandeau) ; photo, avancement, message, visite, observation et réserve sont gardés sur le téléphone et partent seuls au retour du réseau, chacun avec un identifiant : jamais enregistrés deux fois (migration 021, journal `site_offline_requests`). Limites : envoi quand Nova+ est ouvert (pas d'envoi en arrière-plan sur iPhone) ; signature, PV, planning, clôture et envois restent en ligne ; une page jamais ouverte sur le téléphone n'est pas disponible (préchargement de la fiche, des visites et de la réception au plus tous les quarts d'heure).
 
 ## 6 bis. Commercialisation, plus tard
@@ -130,7 +130,7 @@ Décision d'Anis : on fait d'abord du sur-mesure pour HSM, et on commercialise e
 | Lot 0 (HSM seul) | 1 à 2 j |
 | Prod 1 | 18 à 24 j, compte rendu de visite compris (22 à 30 j dans la v2) |
 | Prod 2 | 12 à 17 j, hors Visuary |
-| Visuary | 4 à 8 j, après lecture de la doc de l'API |
+| Visuary | 4 à 8 j |
 
 La baisse vient de la réutilisation de Nova+ et des coupes du § 5.
 
@@ -145,7 +145,7 @@ La baisse vient de la réutilisation de Nova+ et des coupes du § 5.
 
 1. Accord sur le principe « un chantier, un endroit par fonction » et sur les coupes du § 5.
 2. Rôle qui reçoit les paliers (secrétaire par défaut).
-3. Clé Brevo, accès iPaidThat, doc de l'API Visuary.
+3. Clé Brevo, accès iPaidThat, jeton personnel Visuary (Settings › API Access › Personal tokens) et abonnement Visuary (Essentiel ou Intégral).
 4. Propriété du code : modalités.
 
 ## 10. Méthode

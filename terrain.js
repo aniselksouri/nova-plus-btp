@@ -2219,7 +2219,7 @@
       fill(floorBox, h("div", { class: "tr-empty-block tr-floor-empty" }, [
         h("strong", { text: "Aucun plan pour ce chantier" }),
         h("p", { text: canWrite
-          ? "Ajoutez le plan de chaque niveau : le PDF de l'architecte, un plan fourni par le client ou votre relevé. Vous placerez ensuite les observations, réserves et désordres dessus, pièce par pièce."
+          ? `Ajoutez le plan de chaque niveau : ${planData.visuary ? "importé depuis Visuary, " : ""}le PDF de l'architecte, un plan fourni par le client ou votre relevé. Vous placerez ensuite les observations, réserves et désordres dessus, pièce par pièce.`
           : "Le chargé de projet ajoutera ici les plans du logement." }),
         canWrite ? h("button", { type: "button", class: "tr-btn primary", text: "Ajouter un plan", onclick: planSheet }) : null,
       ]));
@@ -2376,9 +2376,15 @@
       status.textContent = pdfDoc.numPages > 1 ? "Choisissez la page du plan à utiliser." : "Plan prêt.";
       drawPreview();
     }
-    input.addEventListener("change", async () => {
+    input.addEventListener("change", () => {
       const file = input.files[0];
       if (!file) return;
+      visuaryChoice = null;
+      if (source.value === "visuary") source.value = "";
+      detail.value = detail.dataset.visuary === detail.value ? "" : detail.value;
+      loadFile(file);
+    });
+    async function loadFile(file) {
       pdfDoc = null; original = null; sourceCanvas = null; turns = 0; pageNumber = 1;
       pager.hidden = true; preview.hidden = true;
       try {
@@ -2404,12 +2410,35 @@
         sourceCanvas = null;
         status.textContent = failure.message || "Fichier illisible.";
       }
-    });
+    }
+
+    // Import depuis Visuary (si le compte Visuary de l'entreprise est relié) : on choisit le plan, le type
+    // (plan coté ou plan 2D) et le niveau ; le PDF arrive ici comme un PDF d'architecte (page, rotation).
+    let visuaryChoice = null;
+    const visuaryBox = planData?.visuary ? visuaryPicker({
+      plans: planData.plans,
+      onLoaded: async ({ file, plan, label, floorLabel }) => {
+        await loadFile(file);
+        if (!sourceCanvas) return;
+        visuaryChoice = plan;
+        name.value = floorLabel; // le nom du plan Visuary est dans l'origine ; ici on nomme le niveau
+        pick.lastChild.textContent = "Choisir un fichier à la place";
+        source.value = "visuary";
+        const version = plan.updatedAt ? ` · version du ${new Date(plan.updatedAt).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}` : "";
+        detail.value = `« ${plan.name.slice(0, 50)} » (n° ${plan.id}) · ${label}${version}`.slice(0, 120);
+        detail.dataset.visuary = detail.value;
+        status.textContent = floorLabel
+          ? `Plan Visuary chargé (${label}, ${floorLabel.toLowerCase()}). Tournez-le si besoin.`
+          : `Plan Visuary chargé (${label}). ${pdfDoc && pdfDoc.numPages > 1 ? "Choisissez la page du niveau, puis nommez-le." : "Nommez le niveau, tournez le plan si besoin."}`;
+      },
+      onError: (message) => (status.textContent = message),
+    }) : null;
     sheet({
       title: "Ajouter un plan",
       intro: "Un plan par niveau. Le PDF d'origine est gardé tel quel ; la page choisie sert à placer les points.",
       body: [
-        h("div", { class: "tr-field" }, [h("span", { text: "Fichier du plan" }), pick, status, preview]),
+        visuaryBox,
+        h("div", { class: "tr-field" }, [h("span", { text: visuaryBox ? "Ou un fichier (PDF, photo, capture)" : "Fichier du plan" }), pick, status, preview]),
         h("label", { class: "tr-field" }, [h("span", { text: "Nom du plan" }), name]),
         h("label", { class: "tr-field" }, [h("span", { text: "D'où vient ce plan ?" }), source]),
         h("label", { class: "tr-field" }, [h("span", { text: "Auteur, indice ou date (facultatif)" }), detail]),
@@ -2426,6 +2455,86 @@
         drawPlans();
       },
     });
+  }
+
+  // Bloc « Importer depuis Visuary » de la feuille d'ajout. Les plans viennent du compte Visuary relié
+  // (lecture seule) ; un plan déjà importé sur ce chantier est signalé, et s'il a changé depuis dans Visuary.
+  function visuaryPicker({ plans: existing, onLoaded, onError }) {
+    const box = h("div", { class: "tr-field tr-visuary" });
+    const imported = (plan) => existing.filter((row) => row.source === "visuary" && (row.sourceDetail || "").includes(`(n° ${plan.id})`));
+    const day = (value) => (value ? new Date(value).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris", day: "numeric", month: "short", year: "numeric" }) : "");
+    const start = h("button", { type: "button", class: "tr-btn ghost wide tr-visuary-start" }, [h("span", { class: "tr-visuary-mark", "aria-hidden": "true", text: "V" }), "Importer depuis Visuary"]);
+    const note = h("p", { class: "tr-visuary-note", text: "Plans du compte Visuary de l'entreprise. Rien n'est modifié dans Visuary." });
+    fill(box, [h("span", { text: "Depuis Visuary" }), start, note]);
+    start.addEventListener("click", async () => {
+      start.disabled = true;
+      note.textContent = "Lecture des plans Visuary…";
+      let list;
+      try {
+        list = (await api(plansUrl("/visuary"))).plans;
+      } catch (failure) {
+        start.disabled = false;
+        note.textContent = failure.message;
+        return;
+      }
+      if (!list.length) {
+        start.disabled = false;
+        note.textContent = "Aucun plan dans le compte Visuary relié.";
+        return;
+      }
+      const planSelect = h("select", { "aria-label": "Plan Visuary" }, list.map((plan) => {
+        const already = imported(plan);
+        const changed = already.length && plan.updatedAt && already.every((row) => new Date(plan.updatedAt) > new Date(row.createdAt));
+        const tags = [plan.workspace, plan.updatedAt ? `modifié le ${day(plan.updatedAt)}` : "", already.length ? (changed ? "modifié depuis l'import" : "déjà importé") : ""].filter(Boolean);
+        return h("option", { value: plan.id, text: `${plan.name}${tags.length ? ` — ${tags.join(" · ")}` : ""}` });
+      }));
+      const kindSelect = h("select", { "aria-label": "Type de plan" }, [
+        h("option", { value: "exec", text: "Plan coté (cotes des murs)" }),
+        h("option", { value: "plan", text: "Plan 2D simple" }),
+      ]);
+      const floorSelect = h("select", { "aria-label": "Niveau" }, [
+        h("option", { value: "", text: "Tous les niveaux (choisir la page)" }),
+        ...["Rez-de-chaussée", "1er étage", "2e étage", "3e étage", "Niveau 5", "Niveau 6"].map((label, index) => h("option", { value: String(index), text: label })),
+      ]);
+      const load = h("button", { type: "button", class: "tr-btn primary wide", text: "Charger ce plan" });
+      load.addEventListener("click", async () => {
+        const plan = list.find((item) => item.id === planSelect.value);
+        if (!plan) return;
+        load.disabled = true;
+        load.textContent = "Téléchargement depuis Visuary…";
+        try {
+          const query = new URLSearchParams({ type: kindSelect.value });
+          if (floorSelect.value) query.set("niveau", floorSelect.value);
+          let response;
+          try {
+            response = await fetch(plansUrl(`/visuary/${encodeURIComponent(plan.id)}/pdf?${query}`), { credentials: "same-origin", cache: "no-store" });
+          } catch {
+            throw new Error("Pas de réseau : l'import depuis Visuary demande une connexion.");
+          }
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "Import Visuary impossible pour le moment.");
+          const blob = await response.blob();
+          const file = new File([blob], `${plan.name}.pdf`, { type: "application/pdf" });
+          await onLoaded({
+            file, plan,
+            label: kindSelect.value === "plan" ? "plan 2D" : "plan coté",
+            floorLabel: floorSelect.value ? floorSelect.selectedOptions[0].textContent : "",
+          });
+        } catch (failure) {
+          onError(failure.message);
+        } finally {
+          load.disabled = false;
+          load.textContent = "Charger ce plan";
+        }
+      });
+      fill(box, [
+        h("span", { text: "Depuis Visuary" }),
+        planSelect,
+        h("div", { class: "tr-visuary-row" }, [kindSelect, floorSelect]),
+        load,
+        h("p", { class: "tr-visuary-note", text: "Un plan modifié dans Visuary ne se met pas à jour seul : importez-le de nouveau, puis retirez l'ancien." }),
+      ]);
+    });
+    return box;
   }
 
   async function removePlan(plan) {
