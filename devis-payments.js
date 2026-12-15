@@ -278,8 +278,8 @@
   };
 
   // ---------- Relances automatiques (Brevo) ----------
-  const REMINDER_KIND = { client_payment: "Client", st_document: "Sous-traitant" };
-  const REMINDER_SETTING = { client_payment: "clientPayments", st_document: "stDocuments" };
+  const REMINDER_KIND = { client_payment: "Client", st_document: "Sous-traitant", st_site: "Chantier" };
+  const REMINDER_SETTING = { client_payment: "clientPayments", st_document: "stDocuments", st_site: "stSite" };
   const MESSAGE_STATUS = { sent: ["ok", "Envoyé"], simulated: ["", "Test"], failed: ["bad", "Échec"] };
 
   async function remindersSheet() {
@@ -324,12 +324,13 @@
         el("p", { class: `messaging-status ${m.mode}` }, [el("strong", { text: m.label }), m.senderEmail ? ` · expéditeur ${m.senderEmail}` : ""]),
         toggle("clientPayments", "Factures clients en retard", "Rappel à 3 jours de retard, relance à 10 jours, dernier rappel à 20 jours."),
         toggle("stDocuments", "Documents des sous-traitants", "Kbis, décennale, RC pro, vigilance URSSAF : à l'approche de l'échéance, puis chaque semaine s'ils restent périmés ou manquants (4 fois au plus)."),
+        toggle("stSite", "Retards des sous-traitants sur les chantiers", "Réserve ou désordre non levé à la date prévue : relance le lendemain, puis chaque semaine (3 fois au plus). Dates du planning pas encore confirmées : rappel 7 jours puis 2 jours avant le début."),
         data.canEdit ? null : el("p", { class: "muted small", text: "Seul l'administrateur peut activer ou couper les relances." }),
         el("h3", { text: `Prochaines relances${data.pending.length ? ` (${data.pending.length})` : ""}` }),
         data.pending.length
           ? el("ul", { class: "reminder-list" }, data.pending.map((item) => el("li", {}, [
               el("span", { class: "badge", text: REMINDER_KIND[item.kind] || item.kind }),
-              el("span", {}, [el("strong", { text: item.to }), el("small", { class: "muted", text: ` · ${item.stage} · ${item.detail}` }), data.settings[REMINDER_SETTING[item.kind]] ? null : el("small", { class: "muted", text: " · relance coupée" })]),
+              el("span", {}, [el("strong", { text: item.to }), el("small", { class: "muted", text: ` · ${item.stage} · ${item.detail}` }), item.blocked ? el("small", { class: "reminder-blocked", text: ` · ${item.blocked}` }) : data.settings[REMINDER_SETTING[item.kind]] ? null : el("small", { class: "muted", text: " · relance coupée" })]),
             ])))
           : el("p", { class: "muted small", text: "Rien à relancer aujourd'hui." }),
         el("h3", { text: "Dernières relances" }),
