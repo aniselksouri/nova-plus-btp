@@ -259,7 +259,7 @@ test("relances automatiques : paiement client J+10 et documents ST, jamais deux 
 
   // Désactivées par défaut.
   let overview = ok(await admin.get("/api/reminders"));
-  assert.deepEqual(overview.settings, { clientPayments: false, stDocuments: false });
+  assert.deepEqual(overview.settings, { clientPayments: false, stDocuments: false, stSite: false });
   assert.equal(overview.messaging.mode, "test");
   assert.deepEqual(overview.pending.map((item) => item.kind).sort(), ["client_payment", "st_document"]);
   assert.equal(ok(await admin.post("/api/reminders/run")).sent, 0);
