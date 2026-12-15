@@ -4847,19 +4847,66 @@ async function loadStContracts() {
   }
 }
 
+// Accueil (cahier Nova Prod : colonnes retard et prochaine facture) : lots en retard sur le planning et PV de
+// réception signé, par chantier. Relu au plus une fois par minute ; absent sans le droit de lire le terrain.
+const pilotage = { at: 0, pending: false, byProject: null };
+function loadPilotage() {
+  if (pilotage.pending || !SERVER_STORAGE_ENABLED) return;
+  pilotage.pending = true;
+  pilotage.at = Date.now();
+  fetch("/api/planning/pilotage", { credentials: "same-origin", cache: "no-store" })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null)
+    .then((data) => {
+      pilotage.pending = false;
+      if (!data) return;
+      pilotage.byProject = new Map((data.projects || []).map((row) => [row.projectId, row]));
+      renderPortfolio();
+    });
+}
+
+const shortDay = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "");
+
+// Échéancier du chantier lu avec la règle de Paiements (lib/billing-steps.js) : acompte à sa date,
+// situations au palier d'avancement, solde au PV de réception signé. Rien à facturer sur un devis non signé.
+function projectBilling(project) {
+  const unsigned = project.status === "Devis" || projectSale(project) <= 0;
+  if (unsigned || !window.NovaBilling) return { unsigned, steps: [] };
+  const steps = window.NovaBilling.classify(project.invoices || [], {
+    progress: projectProgress(project),
+    receivedOn: pilotage.byProject?.get(project.id)?.receivedOn || null,
+    today: localIsoDate(today),
+    warningDays: Number(state.settings.invoiceWarningDays || 0),
+  });
+  return { unsigned, steps };
+}
+
+function billingReason(step, project) {
+  if (step.trigger === "progress") return `palier ${percentFormatter.format(step.threshold)} % atteint`;
+  if (step.trigger === "reception") {
+    const receivedOn = pilotage.byProject?.get(project.id)?.receivedOn;
+    return receivedOn ? `PV de réception signé le ${shortDay(receivedOn)}` : "PV de réception signé";
+  }
+  return "aujourd'hui";
+}
+
 function projectActions(project) {
   const actions = [];
-  const horizon = Number(state.settings.invoiceWarningDays || 0);
-  const late = [];
-  const due = [];
-  (project.invoices || []).forEach((invoice) => {
-    if (invoice.status === "done") return;
-    const { diffDays } = invoiceMeta(invoice);
-    if (diffDays < 0) late.push(`${invoice.label || "Facture"} : ${Math.abs(diffDays)} j de retard`);
-    else if (diffDays <= horizon) due.push(`${invoice.label || "Facture"} : ${diffDays === 0 ? "aujourd'hui" : `dans ${diffDays} j`}`);
-  });
-  if (late.length) actions.push({ tone: "red", label: late.length > 1 ? `${late.length} factures en retard` : "Facture en retard", detail: late.join(" · ") });
-  if (due.length) actions.push({ tone: "yellow", label: due.length > 1 ? `${due.length} factures à envoyer` : "Facture à envoyer", detail: due.join(" · ") });
+  const { steps } = projectBilling(project);
+  const name = (step) => `${step.label} (${percentFormatter.format(step.percent)} %)`;
+  const late = steps.filter((step) => step.state === "late");
+  const toSend = steps.filter((step) => step.state === "to_send");
+  const soon = steps.filter((step) => step.state === "soon");
+  if (late.length) actions.push({ tone: "red", label: late.length > 1 ? `${late.length} factures en retard` : "Facture en retard", detail: late.map((step) => `${name(step)} : ${step.daysLate} j de retard`).join(" · ") });
+  if (toSend.length) actions.push({ tone: "red", label: toSend.length > 1 ? `${toSend.length} factures à envoyer` : "Facture à envoyer", detail: toSend.map((step) => `${name(step)} : ${billingReason(step, project)}`).join(" · ") });
+  if (soon.length) actions.push({ tone: "yellow", label: soon.length > 1 ? `${soon.length} factures à préparer` : "Facture à préparer", detail: soon.map((step) => `${name(step)} : dans ${step.dueIn} j`).join(" · ") });
+  // Date de l'échéance dépassée sans que le palier soit atteint : ce n'est pas un retard de facturation, mais
+  // l'avancement (ou la réception) n'est sans doute pas à jour. C'est lui qui déclenche la facture.
+  const next = window.NovaBilling?.nextStep(steps);
+  if (next && next.state === "waiting" && next.overdueDays > 0) {
+    if (next.trigger === "progress") actions.push({ tone: "yellow", label: "Avancement à vérifier", detail: `${name(next)} prévue le ${shortDay(next.date)} au palier ${percentFormatter.format(next.threshold)} % ; avancement saisi : ${percentFormatter.format(projectProgress(project))} %` });
+    else if (next.trigger === "reception") actions.push({ tone: "yellow", label: "Réception à prévoir", detail: `${name(next)} prévu le ${shortDay(next.date)} ; PV de réception pas encore signé` });
+  }
   const missingCosts = project.lots.filter((lot) => lotProgress(lot) > 0 && Number(lot.material || 0) + Number(lot.labor || 0) + Number(lot.other || 0) === 0);
   if (missingCosts.length) actions.push({ tone: "yellow", label: "Coûts à saisir", detail: missingCosts.map((lot) => lot.name).join(", ") });
   if (stCompliance) {
@@ -4886,9 +4933,47 @@ function projectActions(project) {
   return actions;
 }
 
+// Colonne « Prochaine facture » : première échéance pas encore envoyée, son montant HT et ce qui la déclenche.
+function nextInvoiceCell(project) {
+  const billing = projectBilling(project);
+  if (billing.unsigned) return '<small>Devis non signé</small>';
+  if (!billing.steps.length) return "<small>Pas d'échéancier</small>";
+  const step = window.NovaBilling.nextStep(billing.steps);
+  if (!step) return '<span class="todo-chip ok">Tout facturé</span>';
+  const amount = money((projectSale(project) * step.percent) / 100);
+  let tone = "";
+  let when;
+  if (step.state === "late") { tone = "red"; when = `en retard de ${step.daysLate} j`; }
+  else if (step.state === "to_send") { tone = "red"; when = `à envoyer : ${billingReason(step, project)}`; }
+  else if (step.state === "soon") { tone = "yellow"; when = step.dueIn === 0 ? "à envoyer aujourd'hui" : `à envoyer dans ${step.dueIn} j`; }
+  else if (step.trigger === "progress") when = `au palier ${percentFormatter.format(step.threshold)} % (avancement ${percentFormatter.format(projectProgress(project))} %)`;
+  else if (step.trigger === "reception") when = "à la réception (PV signé)";
+  else when = step.date ? `le ${shortDay(step.date)}` : "date à fixer";
+  // Date indicative dépassée sans que le palier soit atteint : rappelée, sans alerte.
+  const overdue = step.overdueDays ? ` · prévue le ${shortDay(step.date)}` : "";
+  return `<span class="next-invoice"><strong>${escapeHtml(step.label)} · ${amount}</strong><small class="${tone}">${escapeHtml(when + overdue)}</small></span>`;
+}
+
+// Colonne « Retard » : lots dont la fin prévue au planning est passée sans être terminés.
+function delayCell(project, progress) {
+  const info = pilotage.byProject?.get(project.id);
+  if (info?.receivedOn) return `<span class="delay-cell"><span class="todo-chip ok">Réceptionné</span><small>PV du ${escapeHtml(shortDay(info.receivedOn))}</small></span>`;
+  if (!info || !info.lots || progress >= 100) return '<small>—</small>';
+  if (info.lateDays > 0) {
+    const first = info.late[0];
+    const more = info.late.length > 1 ? ` et ${info.late.length - 1} autre${info.late.length > 2 ? "s" : ""}` : "";
+    const detail = info.late.map((lot) => `${lot.lotName} : fin prévue le ${shortDay(lot.endsOn)}, ${percentFormatter.format(lot.progress)} %${lot.subcontractor ? ` (${lot.subcontractor})` : ""}`).join(" · ");
+    return `<span class="delay-cell" title="${escapeHtml(detail)}"><span class="todo-chip red">${info.lateDays} j</span><small>${escapeHtml(first.lotName + more)}</small></span>`;
+  }
+  if (!info.scheduled) return '<a class="delay-unplanned" href="/planning.html">Pas planifié</a>';
+  const partial = info.scheduled < info.lots ? ` · ${info.scheduled}/${info.lots} lots` : "";
+  return `<span class="delay-cell"><span class="todo-chip ok">À l'heure</span><small>fin ${escapeHtml(shortDay(info.plannedEnd) + partial)}</small></span>`;
+}
+
 function renderPortfolio() {
   const body = document.querySelector("#portfolioBody");
   if (!body) return;
+  if (Date.now() - pilotage.at > 60000) loadPilotage();
   const rows = state.projects
     .filter((project) => !project.archived)
     .map((project) => ({ project, actions: projectActions(project), sale: projectSale(project), real: projectReal(project), progress: projectProgress(project) }))
@@ -4904,13 +4989,15 @@ function renderPortfolio() {
           return `<tr class="${project.id === state.activeProjectId ? "is-active" : ""}">
             <td><button type="button" class="portfolio-open" data-select-project="${escapeHtml(project.id)}"><strong>${escapeHtml(project.name)}</strong><small>${escapeHtml(project.client || "")}</small></button></td>
             <td><span class="portfolio-progress"><i style="--progress:${Math.round(progress)}%"></i></span><small>${percentFormatter.format(progress)} %</small></td>
+            <td>${delayCell(project, progress)}</td>
+            <td>${nextInvoiceCell(project)}</td>
             <td class="num">${money(sale)}</td>
             <td class="num"><span class="margin-chip ${tone}">${rate === null ? "À saisir" : `${percentFormatter.format(rate)} %`}</span></td>
             <td><div class="todo-chips">${actions.length ? actions.map((action) => `<span class="todo-chip ${action.tone}" title="${escapeHtml(action.detail)}">${escapeHtml(action.label)}</span>`).join("") : '<span class="todo-chip ok">À jour</span>'}</div></td>
           </tr>`;
         })
         .join("")
-    : '<tr><td colspan="5" class="portfolio-empty">Aucun chantier en cours.</td></tr>';
+    : '<tr><td colspan="7" class="portfolio-empty">Aucun chantier en cours.</td></tr>';
 }
 
 // Accueil : carte « Terrain · Nova Prod » (ce qui attend le chargé de projet, activité de la semaine).
