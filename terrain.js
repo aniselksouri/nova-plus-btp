@@ -442,12 +442,13 @@
       ["planning", "Planning", 0],
       ["visites", "Visites", d.visits],
       ["reception", "Réception", d.reception ? (d.reception.declared + (d.reception.toQualify || 0)) || d.reception.open : 0],
+      ["plans", "Plans", 0],
       ["messages", "Messages", d.messagesUnread],
       ["photos", "Photos", d.photos.length],
       ["documents", "Docs", d.documents.length + (d.signatures?.total || 0)],
     ];
     const base = `#chantier/${encodeURIComponent(d.project.id)}`;
-    const content = { avancement: lotsView, planning: planningView, visites: visitsView, reception: receptionView, messages: messagesView, photos: photosView, documents: documentsView }[tab] || lotsView;
+    const content = { avancement: lotsView, planning: planningView, visites: visitsView, reception: receptionView, plans: plansView, messages: messagesView, photos: photosView, documents: documentsView }[tab] || lotsView;
     document.querySelectorAll(".tr-fab[data-rec]").forEach((node) => node.remove());
     fill(root,
       h("header", { class: "tr-head" }, [
@@ -472,8 +473,9 @@
         h("a", { href: key === "avancement" ? base : `${base}/${key}`, class: key === tab ? "active" : "", "aria-current": key === tab ? "page" : null }, [label, count ? h("span", { class: key === "messages" || key === "avancement" || (key === "reception" && (d.reception?.declared || d.reception?.toQualify)) ? "unread" : null, text: String(count) }) : null]))),
       h("section", { class: "tr-content" }, content(d)),
       d.canWrite && tab === "visites" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Commencer une visite", onclick: newVisit }, [h("span", { "aria-hidden": "true", text: "+" }), "Visite"]) : null,
+      d.canWrite && tab === "plans" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter un plan", onclick: planSheet }, [h("span", { "aria-hidden": "true", text: "+" }), "Plan"]) : null,
       d.canWrite && tab === "documents" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Faire signer un document", onclick: () => (sigData ? signSheet() : toast("Chargement des documents…")) }, [h("span", { "aria-hidden": "true", text: "+" }), "Faire signer"]) : null,
-      d.canWrite && !["planning", "visites", "messages", "reception", "documents"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
+      d.canWrite && !["planning", "visites", "messages", "reception", "documents", "plans"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
     );
     // Onglet actif toujours visible sur téléphone (la barre défile à l'horizontale).
     const nav = root.querySelector(".tr-tabs");
@@ -1013,7 +1015,9 @@
   function photoSheet() {
     const photo = photoField("Prendre ou choisir une photo");
     const lot = h("select", {}, [h("option", { value: "", text: "Tout le chantier" }), ...current.lots.map((item) => h("option", { value: item.id, text: item.name }))]);
-    const caption = h("input", { type: "text", maxlength: 300, placeholder: "Facultatif : cuisine, mur nord…" });
+    const caption = h("input", { type: "text", maxlength: 300, placeholder: "Facultatif : mur nord, avant pose…" });
+    const roomList = [...new Set(current.photos.map((item) => item.room).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+    const room = h("input", { type: "text", maxlength: 80, list: "tr-photo-rooms", placeholder: "Facultatif : cuisine, salle de bain…" });
     const internal = h("input", { type: "checkbox" });
     sheet({
       title: "Ajouter une photo",
@@ -1021,6 +1025,7 @@
       body: [
         photo.node,
         h("label", { class: "tr-field" }, [h("span", { text: "Lot" }), lot]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Pièce" }), room, h("datalist", { id: "tr-photo-rooms" }, roomList.map((value) => h("option", { value })))]),
         h("label", { class: "tr-field" }, [h("span", { text: "Légende" }), caption]),
         h("label", { class: "tr-check" }, [internal, h("span", { text: "Photo interne (jamais montrée au client)" })]),
       ],
@@ -1031,7 +1036,7 @@
         const sent = await submit({
           kind: "photo", label: `Photo${lotName ? ` · ${lotName}` : ""}${caption.value ? ` · ${caption.value}` : ""}`,
           url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/photos`,
-          body: { photo: photo.value, lotId: lot.value || null, caption: caption.value, internal: internal.checked },
+          body: { photo: photo.value, lotId: lot.value || null, caption: caption.value, internal: internal.checked, room: room.value.trim() || undefined },
           meta: { photo: photo.value.dataUrl, caption: caption.value, internal: internal.checked },
         });
         if (sent.queued) {
@@ -1513,7 +1518,8 @@
             : null,
           h("div", { class: "tr-obs-body" }, [
             h("p", { class: "tr-obs-meta" }, [h("strong", { text: `N° ${number}` }), h("span", { class: `tr-level ${item.level}`, text: levelLabel(item.level) }), item.pending ? h("span", { class: "tr-level pending", text: item.pending }) : null]),
-            h("p", { class: "tr-obs-text", text: item.observation }),
+            item.room ? h("p", { class: "tr-obs-room", text: item.room }) : null,
+        h("p", { class: "tr-obs-text", text: item.observation }),
             editable && !item.pending ? h("button", { type: "button", class: "tr-link", text: "Retirer", onclick: () => removeObservation(item) }) : null,
           ]),
         ]);
@@ -1653,6 +1659,7 @@
     };
     const gallery = current.photos.filter((photo) => !photo.internal);
     drawPreview();
+    const place = placeField();
     sheet({
       title: "Nouvelle observation",
       intro: visitTitle(visitData.visit),
@@ -1661,6 +1668,7 @@
         h("div", { class: "tr-field" }, [h("span", { text: "Niveau" }), seg]),
         h("label", { class: "tr-field" }, [h("span", { text: "Observation" }), observation]),
         h("div", { class: "tr-field" }, [h("span", { text: "Photo (facultative)" }), preview]),
+        place.node,
       ],
       submitLabel: "Ajouter",
       onSubmit: async () => {
@@ -1671,7 +1679,7 @@
           url: local ? `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites/{{ref}}/observations` : visitUrl("/observations"),
           after: local || null,
           body: {
-            lotId: lot.value || null, level, observation: observation.value,
+            lotId: lot.value || null, level, observation: observation.value, ...place.payload(),
             ...(chosen?.source === "new" ? { photo: chosen.photo } : {}),
             ...(chosen?.source === "gallery" ? { photoId: chosen.id } : {}),
             ...(annotated ? { annotated: { name: "annotation.jpg", type: "image/jpeg", dataUrl: annotated.dataUrl }, annotations: annotated.annotations } : {}),
@@ -1848,7 +1856,7 @@
       h("img", { src: photo.url, alt: photo.caption || photo.lotName || "Photo du chantier" }),
       h("div", { class: "tr-viewer-meta" }, [
         h("strong", { text: photo.caption || photo.lotName || "Photo du chantier" }),
-        h("span", { text: [photo.lotName && photo.caption ? photo.lotName : null, photo.by, dateFr(photo.at, true), photo.internal ? "interne" : null].filter(Boolean).join(" · ") }),
+        h("span", { text: [photo.room || null, photo.lotName && photo.caption ? photo.lotName : null, photo.by, dateFr(photo.at, true), photo.internal ? "interne" : null].filter(Boolean).join(" · ") }),
         photo.note ? h("span", { text: photo.note }) : null,
         photo.id && current?.project ? h("button", { type: "button", class: "tr-btn primary tr-viewer-action", text: "Commenter dans le fil", onclick: () => (close(), commentPhoto(photo)) }) : null,
       ]),
@@ -1856,6 +1864,648 @@
     document.body.append(box);
     document.addEventListener("keydown", onKey);
     box.querySelector(".tr-viewer-close").focus();
+  }
+
+  // ---------- Plans du logement (socle Archireport) ----------
+  // Un plan par niveau, toujours avec son origine (architecte, client, relevé…). Un plan PDF est lu sur le
+  // téléphone (pdf.js, chargé seulement à ce moment) : la page choisie devient l'image de travail, le PDF
+  // d'origine est gardé tel quel. Observations, réserves et désordres y sont placés au doigt, avec une loupe
+  // de visée et le zoom à deux doigts ; ils sont numérotés par plan et repris dans le compte rendu et le PV.
+  let planData = null; // { projectId, plans, canWrite, sources }
+  let floorBox = null;
+  let floorFilter = "all";
+  const plansUrl = (suffix = "") => `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/plans${suffix}`;
+  const PIN_KINDS = { observation: "Observation", reserve: "Réserve", defect: "Désordre" };
+  const PLAN_SOURCES = { architecte: "Plan d'architecte", client: "Plan fourni par le client", releve: "Relevé de l'entreprise", visuary: "Visuary", autre: "Autre origine" };
+  const PLAN_FILTERS = [
+    ["all", "Tout", () => true],
+    ["open", "À traiter", (pin) => pin.open],
+    ["reserve", "Réserves", (pin) => pin.kind === "reserve"],
+    ["defect", "Désordres", (pin) => pin.kind === "defect"],
+    ["observation", "Observations", (pin) => pin.kind === "observation"],
+  ];
+  const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+
+  async function loadPlans(force = false) {
+    if (!force && planData && planData.projectId === current.project.id) return planData;
+    const data = await api(plansUrl());
+    planData = { projectId: current.project.id, ...data };
+    return planData;
+  }
+
+  // Couleur d'un point : rouge = urgent ou en retard, orange = à faire, bleu = levée déclarée (à valider),
+  // vert = levée, gris = constat ou hors garantie.
+  function pinTone(pin) {
+    if (pin.kind === "observation") return pin.level === "urgent" ? "urgent" : pin.level === "todo" ? "todo" : "info";
+    if (pin.status === "lifted") return "done";
+    if (pin.status === "declared") return "declared";
+    if (pin.status === "refused") return "info";
+    if (pin.status === "reported") return "urgent";
+    return pin.dueOn && pin.dueOn < todayIso() ? "urgent" : "todo";
+  }
+  function pinState(pin) {
+    if (pin.kind === "observation") return pin.state;
+    if (pin.status === "open" && pin.dueOn) return `${pin.dueOn < todayIso() ? "En retard · " : ""}à lever avant le ${dateFr(`${pin.dueOn}T12:00:00`)}`;
+    return pin.state;
+  }
+  const pinLabel = (pin) => `${pin.number} · ${PIN_KINDS[pin.kind]}${pin.room ? ` · ${pin.room}` : ""} · ${pin.label}`;
+
+  function pinNode(pin, { onTap = null, selected = false, ghost = false } = {}) {
+    return h(onTap ? "button" : "span", {
+      type: onTap ? "button" : null,
+      class: `tr-pin ${pin.kind || ""} ${pinTone(pin)}${selected ? " selected" : ""}${ghost ? " ghost" : ""}`,
+      style: { left: `${pin.x * 100}%`, top: `${pin.y * 100}%` },
+      "data-pin": `${pin.kind}:${pin.id}`,
+      "aria-label": onTap ? pinLabel(pin) : null,
+      "aria-hidden": onTap ? null : "true",
+      onclick: onTap ? (event) => (event.stopPropagation(), onTap(pin, event)) : null,
+    }, String(pin.number ?? ""));
+  }
+
+  // ----- Plan zoomable : deux doigts pour zoomer et déplacer, double appui pour agrandir, molette à la souris.
+  // Mode « place » : un doigt posé vise (loupe au-dessus du doigt), le point est fixé au lever du doigt.
+  function zoomStage({ url, alt, pins = [], mode = "view", point = null, selectedKey = null, onPinTap = null, onPoint = null }) {
+    let scale = 1; let tx = 0; let ty = 0; let baseW = 0; let baseH = 0; let ratio = 1;
+    let pending = null; // zoom demandé avant le chargement de l'image
+    let aim = point;
+    const pointers = new Map();
+    let gesture = null;
+    let lastTap = 0;
+    const image = h("img", { src: url, alt, draggable: "false" });
+    const marker = h("span", { class: "tr-pin new", "aria-hidden": "true", hidden: !aim });
+    const layer = h("div", { class: "tr-zoom-pins" }, [
+      ...pins.map((pin) => pinNode(pin, { onTap: mode === "view" && onPinTap ? (tapped, event) => event.detail === 0 && onPinTap(tapped) : null, selected: `${pin.kind}:${pin.id}` === selectedKey, ghost: mode === "place" })),
+      marker,
+    ]);
+    const content = h("div", { class: "tr-zoom-content" }, [image, layer]);
+    const loupe = h("div", { class: "tr-loupe", "aria-hidden": "true", hidden: true });
+    const zoomBy = (factor) => {
+      const rect = viewport.getBoundingClientRect();
+      zoomAt(rect.width / 2, rect.height / 2, scale * factor);
+    };
+    const controls = h("div", { class: "tr-zoom-controls" }, [
+      h("button", { type: "button", "aria-label": "Zoomer", text: "+", onclick: () => zoomBy(1.8) }),
+      h("button", { type: "button", "aria-label": "Dézoomer", text: "−", onclick: () => zoomBy(1 / 1.8) }),
+      h("button", { type: "button", "aria-label": "Plan entier", class: "fit", onclick: () => fit() }, h("span", { "aria-hidden": "true" })),
+    ]);
+    const viewport = h("div", { class: `tr-zoom ${mode}` }, [content, loupe, controls]);
+
+    const apply = () => {
+      const maxX = Math.max(0, baseW * scale - viewport.clientWidth);
+      const maxY = Math.max(0, baseH * scale - viewport.clientHeight);
+      const offX = (viewport.clientWidth - baseW * scale) / 2;
+      const offY = (viewport.clientHeight - baseH * scale) / 2;
+      tx = maxX ? Math.min(0, Math.max(-maxX, tx)) : offX;
+      ty = maxY ? Math.min(0, Math.max(-maxY, ty)) : offY;
+      content.style.width = `${baseW}px`;
+      content.style.height = `${baseH}px`;
+      content.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+      content.style.setProperty("--inv", String(1 / scale));
+    };
+    function zoomAt(cx, cy, next) {
+      const target = Math.min(10, Math.max(1, next));
+      const px = (cx - tx) / scale;
+      const py = (cy - ty) / scale;
+      scale = target;
+      tx = cx - px * scale;
+      ty = cy - py * scale;
+      apply();
+    }
+    function fit() {
+      ratio = image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1.4;
+      const vw = viewport.clientWidth;
+      const vh = viewport.clientHeight || vw / ratio;
+      baseW = Math.min(vw, vh * ratio);
+      baseH = baseW / ratio;
+      scale = 1; tx = 0; ty = 0;
+      apply();
+    }
+    function focus(x, y, level = 3.2) {
+      if (!image.naturalWidth || !viewport.clientWidth) return void (pending = [x, y, level]);
+      if (!baseW) fit();
+      scale = level;
+      tx = viewport.clientWidth / 2 - x * baseW * scale;
+      ty = viewport.clientHeight / 2 - y * baseH * scale;
+      apply();
+    }
+    const toPlan = (clientX, clientY) => {
+      const rect = viewport.getBoundingClientRect();
+      return { x: (clientX - rect.left - tx) / (baseW * scale), y: (clientY - rect.top - ty) / (baseH * scale), vx: clientX - rect.left, vy: clientY - rect.top };
+    };
+    const showMarker = (value) => {
+      marker.hidden = !value;
+      if (value) Object.assign(marker.style, { left: `${value.x * 100}%`, top: `${value.y * 100}%` });
+    };
+    function drawLoupe(at) {
+      const size = 136;
+      const magnify = 2.6;
+      const w = baseW * scale * magnify;
+      const hgt = baseH * scale * magnify;
+      loupe.hidden = false;
+      loupe.style.backgroundImage = `url("${url}")`;
+      loupe.style.backgroundSize = `${w}px ${hgt}px`;
+      loupe.style.backgroundPosition = `${size / 2 - at.x * w}px ${size / 2 - at.y * hgt}px`;
+      const above = at.vy - size - 56;
+      loupe.style.left = `${Math.min(viewport.clientWidth - size - 6, Math.max(6, at.vx - size / 2))}px`;
+      loupe.style.top = `${above >= 6 ? above : at.vy + 56}px`;
+    }
+    const clamp01 = (value) => Math.min(1, Math.max(0, value));
+
+    viewport.addEventListener("pointerdown", (event) => {
+      if (event.target.closest(".tr-zoom-controls")) return;
+      viewport.setPointerCapture?.(event.pointerId);
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const rect = viewport.getBoundingClientRect();
+        gesture = { type: "pinch", distance: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale, mid: { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top }, tx, ty };
+        loupe.hidden = true;
+        showMarker(aim);
+        return;
+      }
+      if (pointers.size > 2) return;
+      const start = { x: event.clientX, y: event.clientY, at: Date.now(), tx, ty, target: event.target };
+      if (mode === "place" && event.pointerType !== "mouse") {
+        gesture = { type: "aim", ...start };
+        const at = toPlan(event.clientX, event.clientY);
+        if (at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1) (showMarker({ x: at.x, y: at.y }), drawLoupe(at));
+      } else {
+        gesture = { type: "pan", ...start };
+      }
+    });
+    viewport.addEventListener("pointermove", (event) => {
+      if (!pointers.has(event.pointerId)) {
+        if (mode === "place" && event.pointerType === "mouse" && !pointers.size) {
+          const at = toPlan(event.clientX, event.clientY);
+          if (at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1) drawLoupe(at);
+          else loupe.hidden = true;
+        }
+        return;
+      }
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (gesture?.type === "pinch" && pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        const rect = viewport.getBoundingClientRect();
+        const mid = { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top };
+        const next = Math.min(10, Math.max(1, gesture.scale * (Math.hypot(a.x - b.x, a.y - b.y) / gesture.distance)));
+        const px = (gesture.mid.x - gesture.tx) / gesture.scale;
+        const py = (gesture.mid.y - gesture.ty) / gesture.scale;
+        scale = next;
+        tx = mid.x - px * scale;
+        ty = mid.y - py * scale;
+        apply();
+      } else if (gesture?.type === "aim") {
+        const at = toPlan(event.clientX, event.clientY);
+        const clamped = { ...at, x: clamp01(at.x), y: clamp01(at.y) };
+        showMarker(clamped);
+        drawLoupe(clamped);
+      } else if (gesture?.type === "pan") {
+        tx = gesture.tx + (event.clientX - gesture.x);
+        ty = gesture.ty + (event.clientY - gesture.y);
+        apply();
+      }
+    });
+    const release = (event) => {
+      if (!pointers.has(event.pointerId)) return;
+      pointers.delete(event.pointerId);
+      if (gesture?.type === "pinch") {
+        if (!pointers.size) gesture = null;
+        return;
+      }
+      const ended = gesture;
+      gesture = null;
+      loupe.hidden = mode !== "place" || event.pointerType !== "mouse";
+      if (!ended || event.type === "pointercancel") return showMarker(aim);
+      const moved = Math.hypot(event.clientX - ended.x, event.clientY - ended.y);
+      const at = toPlan(event.clientX, event.clientY);
+      if (ended.type === "aim" || (mode === "place" && moved < 8)) {
+        if (at.x < -0.02 || at.x > 1.02 || at.y < -0.02 || at.y > 1.02) return showMarker(aim);
+        aim = { x: Math.round(clamp01(at.x) * 10000) / 10000, y: Math.round(clamp01(at.y) * 10000) / 10000 };
+        showMarker(aim);
+        onPoint?.(aim);
+        return;
+      }
+      if (moved < 8 && Date.now() - ended.at < 350) {
+        const pinButton = ended.target.closest?.(".tr-pin[data-pin]");
+        if (pinButton) {
+          const tapped = pins.find((pin) => `${pin.kind}:${pin.id}` === pinButton.dataset.pin);
+          if (tapped && mode === "view") onPinTap?.(tapped);
+          return;
+        }
+        const now = Date.now();
+        if (now - lastTap < 320) {
+          lastTap = 0;
+          const rect = viewport.getBoundingClientRect();
+          if (scale > 1.4) fit();
+          else zoomAt(event.clientX - rect.left, event.clientY - rect.top, 3);
+        } else {
+          lastTap = now;
+        }
+      }
+    };
+    viewport.addEventListener("pointerup", release);
+    viewport.addEventListener("pointercancel", release);
+    viewport.addEventListener("pointerleave", (event) => event.pointerType === "mouse" && !pointers.size && (loupe.hidden = true));
+    viewport.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      const rect = viewport.getBoundingClientRect();
+      zoomAt(event.clientX - rect.left, event.clientY - rect.top, scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15));
+    }, { passive: false });
+    const ready = () => {
+      fit();
+      if (aim) showMarker(aim);
+      if (pending) {
+        const [x, y, level] = pending;
+        pending = null;
+        focus(x, y, level);
+      }
+    };
+    image.addEventListener("load", () => requestAnimationFrame(() => (!baseW || pending) && viewport.clientWidth && ready()));
+    const observer = new ResizeObserver(() => {
+      if (!image.complete || !image.naturalWidth) return;
+      if (!baseW || pending) ready();
+      else if (scale === 1) fit();
+      else apply();
+    });
+    observer.observe(viewport);
+    return {
+      node: viewport,
+      focus,
+      fit,
+      get point() { return aim; },
+      select(key) {
+        layer.querySelectorAll(".tr-pin.selected").forEach((node) => node.classList.remove("selected"));
+        if (key) layer.querySelector(`[data-pin="${key}"]`)?.classList.add("selected");
+      },
+    };
+  }
+
+  // ----- Lecture du fichier du plan : PDF (page au choix) ou image ; rotation par quart de tour.
+  let pdfjsPromise = null;
+  function loadPdfjs() {
+    pdfjsPromise ||= import("/vendor/pdfjs/pdf.min.mjs").then((lib) => {
+      lib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs";
+      return lib;
+    }).catch((failure) => {
+      pdfjsPromise = null;
+      throw new Error(navigator.onLine ? "Lecture des PDF indisponible sur ce navigateur : faites une capture du plan." : "Connexion nécessaire pour lire un PDF.");
+    });
+    return pdfjsPromise;
+  }
+  const PLAN_MAX_SIDE = 3200; // assez pour lire les cotes et les noms de pièces une fois zoomé
+  const fileDataUrl = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Fichier illisible."));
+    reader.readAsDataURL(file);
+  });
+  async function pdfPageCanvas(pdfDoc, number) {
+    const page = await pdfDoc.getPage(number);
+    const unit = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: Math.min(6, PLAN_MAX_SIDE / Math.max(unit.width, unit.height)) });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: context, viewport }).promise;
+    return canvas;
+  }
+  function imageCanvas(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = () => {
+        const scale = Math.min(1, PLAN_MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(image.naturalWidth * scale);
+        canvas.height = Math.round(image.naturalHeight * scale);
+        const context = canvas.getContext("2d");
+        context.fillStyle = "#ffffff"; // plan PNG transparent : fond blanc
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        resolve(canvas);
+      };
+      image.onerror = () => (URL.revokeObjectURL(url), reject(new Error("Image du plan illisible.")));
+      image.src = url;
+    });
+  }
+  function rotatedCanvas(source, quarterTurns) {
+    const turns = ((quarterTurns % 4) + 4) % 4;
+    if (!turns) return source;
+    const canvas = document.createElement("canvas");
+    canvas.width = turns % 2 ? source.height : source.width;
+    canvas.height = turns % 2 ? source.width : source.height;
+    const context = canvas.getContext("2d");
+    context.translate(canvas.width / 2, canvas.height / 2);
+    context.rotate((turns * Math.PI) / 2);
+    context.drawImage(source, -source.width / 2, -source.height / 2);
+    return canvas;
+  }
+
+  // ----- Onglet « Plans »
+  function plansView() {
+    floorBox = h("div", { class: "tr-floors" }, h("p", { class: "tr-loading", text: "Chargement des plans…" }));
+    loadPlans(true).then(drawPlans).catch((failure) => fill(floorBox, h("div", { class: "tr-empty-block" }, [h("strong", { text: "Plans indisponibles" }), h("p", { text: failure.message })])));
+    return floorBox;
+  }
+
+  function drawPlans() {
+    if (!floorBox) return;
+    const { plans, canWrite } = planData;
+    if (!plans.length) {
+      fill(floorBox, h("div", { class: "tr-empty-block tr-floor-empty" }, [
+        h("strong", { text: "Aucun plan pour ce chantier" }),
+        h("p", { text: canWrite
+          ? "Ajoutez le plan de chaque niveau : le PDF de l'architecte, un plan fourni par le client ou votre relevé. Vous placerez ensuite les observations, réserves et désordres dessus, pièce par pièce."
+          : "Le chargé de projet ajoutera ici les plans du logement." }),
+        canWrite ? h("button", { type: "button", class: "tr-btn primary", text: "Ajouter un plan", onclick: planSheet }) : null,
+      ]));
+      return;
+    }
+    const all = plans.flatMap((plan) => plan.pins);
+    const test = PLAN_FILTERS.find(([key]) => key === floorFilter)?.[2] || (() => true);
+    fill(floorBox, [
+      h("div", { class: "tr-floor-filters", role: "group", "aria-label": "Filtrer les points" }, PLAN_FILTERS.map(([key, label, keep]) => {
+        const count = all.filter(keep).length;
+        return h("button", {
+          type: "button", class: key === floorFilter ? "active" : null, "aria-pressed": key === floorFilter ? "true" : "false",
+          onclick: () => ((floorFilter = key), drawPlans()),
+        }, [label, h("span", { text: String(count) })]);
+      })),
+      h("div", { class: "tr-floor-legend", "aria-label": "Légende" }, [
+        h("span", {}, [h("i", { class: "tr-pin static reserve info" }), "Réserve"]),
+        h("span", {}, [h("i", { class: "tr-pin static defect info" }), "Désordre"]),
+        h("span", {}, [h("i", { class: "tr-pin static observation info" }), "Observation"]),
+        h("span", { class: "break", "aria-hidden": "true" }),
+        h("span", {}, [h("i", { class: "dot urgent" }), "Urgent / en retard"]),
+        h("span", {}, [h("i", { class: "dot todo" }), "À faire"]),
+        h("span", {}, [h("i", { class: "dot declared" }), "Levée déclarée"]),
+        h("span", {}, [h("i", { class: "dot done" }), "Levée"]),
+        h("span", {}, [h("i", { class: "dot info" }), "Constat"]),
+      ]),
+      ...plans.map((plan) => floorCard(plan, plan.pins.filter(test), canWrite)),
+    ]);
+  }
+
+  function floorCard(plan, pins, canWrite) {
+    const open = (pin) => planViewer(plan, pins, pin);
+    const rooms = new Map();
+    for (const pin of pins) {
+      const key = pin.room || "";
+      if (!rooms.has(key)) rooms.set(key, []);
+      rooms.get(key).push(pin);
+    }
+    const roomKeys = [...rooms.keys()].sort((a, b) => (a ? (b ? a.localeCompare(b, "fr") : -1) : 1));
+    return h("section", { class: "tr-floor" }, [
+      h("header", { class: "tr-floor-head" }, [
+        h("div", {}, [
+          h("h2", { text: plan.name }),
+          h("p", { class: "tr-floor-origin", text: plan.origin || plan.sourceLabel || "" }),
+        ]),
+        h("span", { class: "tr-floor-count", text: plan.pins.length ? `${plan.pins.length} point${plan.pins.length > 1 ? "s" : ""}` : "Aucun point" }),
+      ]),
+      h("button", { type: "button", class: "tr-floor-stage", "aria-label": `Ouvrir le plan ${plan.name} en plein écran`, onclick: () => open(null) }, [
+        h("img", { src: plan.url, alt: "", draggable: "false" }),
+        ...pins.map((pin) => pinNode(pin)),
+        h("span", { class: "tr-floor-zoom", "aria-hidden": "true", text: "Agrandir" }),
+      ]),
+      pins.length
+        ? h("div", { class: "tr-floor-points" }, roomKeys.map((room) => h("div", { class: "tr-floor-room" }, [
+          h("h3", { text: room || "Pièce non précisée" }),
+          h("ul", {}, rooms.get(room).map((pin) => h("li", {}, h("button", { type: "button", onclick: () => open(pin) }, [
+            pinNode(pin),
+            h("span", { class: "tr-floor-point-text" }, [
+              h("strong", { text: pin.label }),
+              h("small", { text: [PIN_KINDS[pin.kind], pin.lotName, pinState(pin)].filter(Boolean).join(" · ") }),
+            ]),
+          ])))),
+        ])))
+        : h("p", { class: "tr-floor-none", text: plan.pins.length ? "Aucun point pour ce filtre." : "Aucun point placé : ajoutez une observation, une réserve ou un désordre et touchez « Placer sur le plan »." }),
+      h("footer", { class: "tr-floor-actions" }, [
+        plan.originalUrl ? h("a", { class: "tr-link-btn", href: plan.originalUrl, target: "_blank", rel: "noopener", text: `PDF d'origine${plan.originalPage ? ` · page ${plan.originalPage}` : ""}` }) : null,
+        canWrite ? h("button", { type: "button", class: "tr-link-btn danger", text: "Retirer ce plan", onclick: () => removePlan(plan) }) : null,
+      ]),
+    ]);
+  }
+
+  // Plein écran : plan zoomable, points de ce plan, fiche du point choisi, point précédent / suivant.
+  function planViewer(plan, pins, startPin) {
+    let index = startPin ? pins.findIndex((pin) => pin.kind === startPin.kind && pin.id === startPin.id) : -1;
+    const close = () => (box.remove(), document.removeEventListener("keydown", onKey), document.body.classList.remove("tr-noscroll"));
+    const card = h("div", { class: "tr-viewer-card" });
+    const stage = zoomStage({ url: plan.url, alt: `Plan ${plan.name}`, pins, mode: "view", selectedKey: startPin ? `${startPin.kind}:${startPin.id}` : null, onPinTap: (pin) => show(pins.indexOf(pin), false) });
+    function show(next, move = true) {
+      index = next;
+      const pin = pins[index];
+      stage.select(pin ? `${pin.kind}:${pin.id}` : null);
+      if (pin && move) stage.focus(pin.x, pin.y);
+      if (!pin) {
+        fill(card, h("p", { class: "tr-viewer-hint", text: pins.length ? `${pins.length} point${pins.length > 1 ? "s" : ""} · touchez un point, ou parcourez-les avec les flèches. Deux doigts pour zoomer.` : "Aucun point sur ce plan. Deux doigts pour zoomer." }));
+      } else {
+        const link = pin.kind === "observation" ? `#chantier/${encodeURIComponent(current.project.id)}/visites/${pin.visitId}` : `#chantier/${encodeURIComponent(current.project.id)}/reception`;
+        fill(card, [
+          h("div", { class: "tr-viewer-card-head" }, [
+            pinNode(pin),
+            h("div", {}, [
+              h("strong", { text: `${PIN_KINDS[pin.kind]}${pin.room ? ` · ${pin.room}` : ""}` }),
+              h("small", { text: [pin.lotName, pinState(pin), pin.kind === "observation" && pin.visitedOn ? `visite du ${dateFr(`${pin.visitedOn}T12:00:00`)}` : null].filter(Boolean).join(" · ") }),
+            ]),
+          ]),
+          h("p", { text: pin.label }),
+          h("a", { class: "tr-link-btn", href: link, onclick: close, text: pin.kind === "observation" ? "Ouvrir la visite" : "Ouvrir la réception" }),
+        ]);
+      }
+      prev.disabled = !pins.length;
+      next_.disabled = !pins.length;
+    }
+    const step = (delta) => pins.length && show(index < 0 ? (delta > 0 ? 0 : pins.length - 1) : (index + delta + pins.length) % pins.length);
+    const prev = h("button", { type: "button", class: "tr-btn ghost", "aria-label": "Point précédent", text: "‹", onclick: () => step(-1) });
+    const next_ = h("button", { type: "button", class: "tr-btn ghost", "aria-label": "Point suivant", text: "›", onclick: () => step(1) });
+    const onKey = (event) => {
+      if (event.key === "Escape") close();
+      if (event.key === "ArrowRight") step(1);
+      if (event.key === "ArrowLeft") step(-1);
+    };
+    const box = h("div", { class: "tr-plan-viewer", role: "dialog", "aria-modal": "true", "aria-label": `Plan ${plan.name}` }, [
+      h("div", { class: "tr-plan-viewer-bar" }, [
+        h("div", {}, [h("strong", { text: plan.name }), h("small", { text: plan.origin || "" })]),
+        h("button", { type: "button", class: "tr-btn ghost", text: "Fermer", onclick: close }),
+      ]),
+      stage.node,
+      h("div", { class: "tr-plan-viewer-foot" }, [prev, card, next_]),
+    ]);
+    document.body.append(box);
+    document.body.classList.add("tr-noscroll");
+    document.addEventListener("keydown", onKey);
+    requestAnimationFrame(() => show(index, true));
+    box.querySelector(".tr-plan-viewer-bar .tr-btn").focus({ preventScroll: true });
+  }
+
+  function planSheet() {
+    let pdfDoc = null; let original = null; let sourceCanvas = null; let turns = 0; let pageNumber = 1;
+    const status = h("p", { class: "tr-plan-file-status", text: "PDF de l'architecte, photo ou capture du plan." });
+    const input = h("input", { type: "file", accept: "application/pdf,image/*", class: "tr-visually-hidden" });
+    const pick = h("label", { class: "tr-btn ghost tr-plan-file-pick" }, [input, "Choisir le fichier du plan"]);
+    const previewImg = h("img", { alt: "Aperçu du plan" });
+    const pagePrev = h("button", { type: "button", class: "tr-btn ghost", "aria-label": "Page précédente", text: "‹", onclick: () => goPage(pageNumber - 1) });
+    const pageNext = h("button", { type: "button", class: "tr-btn ghost", "aria-label": "Page suivante", text: "›", onclick: () => goPage(pageNumber + 1) });
+    const pageLabel = h("span", { class: "tr-plan-page" });
+    const pager = h("div", { class: "tr-plan-pager", hidden: true }, [pagePrev, pageLabel, pageNext]);
+    const rotate = h("button", { type: "button", class: "tr-btn ghost", text: "Tourner ↻", onclick: () => ((turns += 1), drawPreview()) });
+    const preview = h("div", { class: "tr-plan-preview", hidden: true }, [previewImg, h("div", { class: "tr-plan-preview-tools" }, [pager, rotate])]);
+    const name = h("input", { type: "text", maxlength: 80, required: true, placeholder: "Rez-de-chaussée, étage, combles…" });
+    const sources = planData?.sources || PLAN_SOURCES;
+    const source = h("select", { required: true }, [h("option", { value: "", text: "Choisir…" }), ...Object.entries(sources).map(([value, text]) => h("option", { value, text }))]);
+    const detail = h("input", { type: "text", maxlength: 120, placeholder: "Ex. Cabinet Martin, indice B du 02/12" });
+    const drawPreview = () => {
+      if (!sourceCanvas) return;
+      previewImg.src = rotatedCanvas(sourceCanvas, turns).toDataURL("image/jpeg", 0.6);
+      preview.hidden = false;
+    };
+    async function goPage(number) {
+      if (!pdfDoc || number < 1 || number > pdfDoc.numPages) return;
+      pageNumber = number;
+      pageLabel.textContent = `Page ${number} / ${pdfDoc.numPages}`;
+      pagePrev.disabled = number <= 1;
+      pageNext.disabled = number >= pdfDoc.numPages;
+      status.textContent = "Lecture de la page…";
+      sourceCanvas = await pdfPageCanvas(pdfDoc, number);
+      status.textContent = pdfDoc.numPages > 1 ? "Choisissez la page du plan à utiliser." : "Plan prêt.";
+      drawPreview();
+    }
+    input.addEventListener("change", async () => {
+      const file = input.files[0];
+      if (!file) return;
+      pdfDoc = null; original = null; sourceCanvas = null; turns = 0; pageNumber = 1;
+      pager.hidden = true; preview.hidden = true;
+      try {
+        if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+          status.textContent = "Ouverture du PDF…";
+          const lib = await loadPdfjs();
+          pdfDoc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+          if (file.size <= 25 * 1024 * 1024) original = { name: file.name, dataUrl: await fileDataUrl(file) };
+          pager.hidden = pdfDoc.numPages < 2;
+          await goPage(1);
+          if (!original) status.textContent += " PDF de plus de 25 Mo : seule la page choisie sera gardée.";
+        } else if (/^image\//.test(file.type || "")) {
+          status.textContent = "Préparation…";
+          sourceCanvas = await imageCanvas(file);
+          status.textContent = "Plan prêt. Tournez-le si besoin.";
+          drawPreview();
+        } else {
+          throw new Error("Choisissez un PDF ou une image du plan.");
+        }
+        if (!name.value.trim()) name.value = file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").slice(0, 80);
+        pick.lastChild.textContent = "Changer de fichier";
+      } catch (failure) {
+        sourceCanvas = null;
+        status.textContent = failure.message || "Fichier illisible.";
+      }
+    });
+    sheet({
+      title: "Ajouter un plan",
+      intro: "Un plan par niveau. Le PDF d'origine est gardé tel quel ; la page choisie sert à placer les points.",
+      body: [
+        h("div", { class: "tr-field" }, [h("span", { text: "Fichier du plan" }), pick, status, preview]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Nom du plan" }), name]),
+        h("label", { class: "tr-field" }, [h("span", { text: "D'où vient ce plan ?" }), source]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Auteur, indice ou date (facultatif)" }), detail]),
+      ],
+      submitLabel: "Ajouter le plan",
+      onSubmit: async () => {
+        if (!sourceCanvas) throw new Error("Choisissez le fichier du plan.");
+        if (!name.value.trim()) throw new Error("Nommez le plan.");
+        if (!source.value) throw new Error("Indiquez d'où vient le plan.");
+        const image = { name: "plan.jpg", type: "image/jpeg", dataUrl: rotatedCanvas(sourceCanvas, turns).toDataURL("image/jpeg", 0.9) };
+        await api(plansUrl(), { method: "POST", body: { name: name.value, source: source.value, sourceDetail: detail.value, image, original, page: original ? pageNumber : undefined } });
+        toast("Plan ajouté.");
+        await loadPlans(true);
+        drawPlans();
+      },
+    });
+  }
+
+  async function removePlan(plan) {
+    if (!confirm(`Retirer le plan « ${plan.name} » ? Il n'apparaîtra plus ici ; les points déjà placés restent dans les comptes rendus et les PV.`)) return;
+    try {
+      await api(plansUrl(`/${plan.id}/retirer`), { method: "POST", body: {} });
+      toast("Plan retiré.");
+      await loadPlans(true);
+      drawPlans();
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  // Champ « Pièce + point sur le plan » des formulaires (observation, réserve, désordre).
+  function placeField() {
+    let place = null; // { planId, planX, planY, planName }
+    const rooms = [...new Set([
+      ...(planData?.projectId === current.project.id ? planData.plans.flatMap((plan) => plan.pins.map((pin) => pin.room)) : []),
+      ...current.photos.map((photo) => photo.room),
+    ].filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+    const listId = `tr-rooms-${Math.random().toString(36).slice(2, 8)}`;
+    const room = h("input", { type: "text", maxlength: 80, list: listId, placeholder: "Cuisine, salle de bain, chambre 1…" });
+    const summary = h("div", { class: "tr-place" });
+    const draw = () => fill(summary, place
+      ? [h("span", { class: "tr-place-on", text: `Placé · ${place.planName}` }), h("button", { type: "button", class: "tr-link-btn", text: "Déplacer", onclick: open }), h("button", { type: "button", class: "tr-link-btn", text: "Retirer", onclick: () => ((place = null), draw()) })]
+      : [h("button", { type: "button", class: "tr-btn ghost", text: "Placer sur le plan", onclick: open })]);
+    async function open() {
+      try {
+        const data = await loadPlans();
+        if (!data.plans.length) return toast(data.canWrite ? "Ajoutez d'abord un plan (onglet Plans)." : "Aucun plan sur ce chantier.", "error");
+        placePicker(data.plans, place, (chosen) => ((place = chosen), draw()));
+      } catch (failure) {
+        toast(failure.message, "error");
+      }
+    }
+    draw();
+    return {
+      node: h("div", { class: "tr-field" }, [
+        h("span", { text: "Pièce et plan (facultatif)" }),
+        room, h("datalist", { id: listId }, rooms.map((value) => h("option", { value }))),
+        summary,
+      ]),
+      payload: () => ({ room: room.value.trim() || undefined, ...(place ? { planId: place.planId, planX: place.planX, planY: place.planY } : {}) }),
+    };
+  }
+
+  // Plein écran : choisir le plan, poser le doigt (la loupe montre l'endroit exact), lever pour fixer.
+  function placePicker(plans, initial, onDone) {
+    let planIndex = Math.max(0, plans.findIndex((plan) => plan.id === initial?.planId));
+    let point = initial ? { x: initial.planX, y: initial.planY } : null;
+    const close = () => (box.remove(), document.removeEventListener("keydown", onKey), document.body.classList.remove("tr-noscroll"));
+    const onKey = (event) => event.key === "Escape" && close();
+    const holder = h("div", { class: "tr-place-holder" });
+    const validate = h("button", { type: "button", class: "tr-btn primary", text: "Valider l'emplacement", disabled: !point });
+    let stage = null;
+    const draw = () => {
+      const plan = plans[planIndex];
+      stage = zoomStage({ url: plan.url, alt: `Plan ${plan.name}`, pins: plan.pins, mode: "place", point, onPoint: (value) => ((point = value), (validate.disabled = false)) });
+      fill(holder, stage.node);
+      validate.disabled = !point;
+    };
+    validate.addEventListener("click", () => {
+      const plan = plans[planIndex];
+      close();
+      onDone({ planId: plan.id, planX: point.x, planY: point.y, planName: plan.name });
+    });
+    const select = plans.length > 1
+      ? h("select", { "aria-label": "Plan", onchange: (event) => ((planIndex = Number(event.target.value)), (point = null), draw()) }, plans.map((plan, index) => h("option", { value: String(index), text: plan.name, selected: index === planIndex })))
+      : h("strong", { text: plans[0].name });
+    const box = h("div", { class: "tr-plan-viewer tr-place-picker", role: "dialog", "aria-modal": "true", "aria-label": "Placer sur le plan" }, [
+      h("div", { class: "tr-plan-viewer-bar" }, [select, h("button", { type: "button", class: "tr-btn ghost", text: "Annuler", onclick: close })]),
+      h("p", { class: "tr-place-hint", text: "Posez le doigt sur l'endroit et glissez : la loupe montre le point exact. Deux doigts pour zoomer." }),
+      holder,
+      h("div", { class: "tr-place-actions" }, validate),
+    ]);
+    document.body.append(box);
+    document.body.classList.add("tr-noscroll");
+    document.addEventListener("keydown", onKey);
+    draw();
   }
 
   // ---------- Réception (Prod 2) : réserves, PV signé sur place, levée ----------
@@ -1974,6 +2624,7 @@
       h("button", { type: "button", class: "tr-obs-photo", style: { backgroundImage: `url("${reserve.photoUrl}")` }, "aria-label": "Voir la photo de la réserve", onclick: () => viewer({ url: reserve.photoUrl, caption: reserve.description, lotName: reserve.lotName }) }, reserve.annotated ? h("span", { class: "tr-tile-tag", text: "Annotée" }) : null),
       h("div", { class: "tr-obs-body" }, [
         h("p", { class: "tr-obs-meta" }, [h("strong", { text: `N° ${reserve.number}` }), draft ? h("span", { class: "tr-level", text: `Délai ${isoDay(reserve.dueOn)}` }) : h("span", { class: `tr-level ${tone}`, text: chip })]),
+        reserve.room ? h("p", { class: "tr-obs-room", text: reserve.room }) : null,
         h("p", { class: "tr-obs-text", text: reserve.description }),
         // Dernier évènement : déclaration du ST (photo, note), refus, levée.
         !draft && last ? h("div", { class: "tr-rec-event" }, [
@@ -2079,6 +2730,7 @@
     const description = h("textarea", { rows: 3, maxlength: 1000, required: true, placeholder: "Le défaut constaté, précisément (pièce, endroit)…" });
     const due = h("input", { type: "date", min: reception.receivedOn, value: isoAdd(reception.receivedOn, 30) });
     const photo = annotatedPhotoField();
+    const place = placeField();
     sheet({
       title: "Nouvelle réserve",
       intro: "Le lot désigne l'entreprise qui lève la réserve. La photo est obligatoire.",
@@ -2086,6 +2738,7 @@
         h("label", { class: "tr-field" }, [h("span", { text: "Lot concerné" }), lot]),
         h("label", { class: "tr-field" }, [h("span", { text: "Réserve" }), description]),
         h("div", { class: "tr-field" }, [h("span", { text: "Photo" }), photo.node]),
+        place.node,
         h("label", { class: "tr-field" }, [h("span", { text: "À lever avant le" }), due]),
       ],
       submitLabel: "Ajouter la réserve",
@@ -2094,7 +2747,7 @@
         if (!description.value.trim()) throw new Error("Décrivez la réserve.");
         if (!photo.ready) throw new Error("Ajoutez la photo de la réserve.");
         const lotItem = current.lots.find((item) => item.id === lot.value);
-        const body = { lotId: lot.value, description: description.value, dueOn: due.value || undefined, ...photo.payload() };
+        const body = { lotId: lot.value, description: description.value, dueOn: due.value || undefined, ...photo.payload(), ...place.payload() };
         const sent = await submit({
           kind: "reserve", label: `Réserve · ${lotItem?.name || ""} · ${description.value.trim().slice(0, 50)}`, url: recUrl("/reserves"), body,
           meta: { lotName: lotItem?.name || "", subcontractor: lotItem?.subcontractor || "", photo: body.annotated?.dataUrl || body.photo?.dataUrl || current.photos.find((item) => item.id === body.photoId)?.url || null },
@@ -2281,6 +2934,7 @@
           h("span", { class: `tr-level ${refused ? "" : "urgent"}`, text: refused ? "Hors garantie" : "À qualifier" }),
           h("span", { class: "tr-level", text: `${item.byClient ? "Client" : "Saisi"} · ${isoDay(item.reportedOn)}` }),
         ]),
+        item.room ? h("p", { class: "tr-obs-room", text: item.room }) : null,
         h("p", { class: "tr-obs-text", text: item.description }),
         refused && item.refusal ? h("p", { class: "tr-field-hint", text: `Motif donné au client : ${item.refusal}` }) : null,
         !refused && canWrite ? h("div", { class: "tr-claim-actions" }, [
@@ -2340,12 +2994,14 @@
     const dueField = h("label", { class: "tr-field", hidden: true }, [h("span", { text: "À reprendre avant le" }), due]);
     lot.addEventListener("change", () => (dueField.hidden = !lot.value));
     const photo = annotatedPhotoField();
+    const place = placeField();
     sheet({
       title: "Nouveau désordre",
       intro: "Garantie de parfait achèvement. La photo est obligatoire : le client la voit sur son lien.",
       body: [
         h("label", { class: "tr-field" }, [h("span", { text: "Désordre" }), description]),
         h("div", { class: "tr-field" }, [h("span", { text: "Photo" }), photo.node]),
+        place.node,
         h("label", { class: "tr-field" }, [h("span", { text: "Lot concerné" }), lot]),
         dueField,
         h("label", { class: "tr-field" }, [h("span", { text: "Signalé le" }), reported]),
@@ -2354,7 +3010,7 @@
       onSubmit: async () => {
         if (!description.value.trim()) throw new Error("Décrivez le désordre.");
         if (!photo.ready) throw new Error("Ajoutez la photo du désordre.");
-        const body = { description: description.value, reportedOn: reported.value || undefined, ...(lot.value ? { lotId: lot.value, dueOn: due.value || undefined } : {}), ...photo.payload() };
+        const body = { description: description.value, reportedOn: reported.value || undefined, ...(lot.value ? { lotId: lot.value, dueOn: due.value || undefined } : {}), ...photo.payload(), ...place.payload() };
         const sent = await submit({ kind: "defect", label: `Désordre · ${description.value.trim().slice(0, 50)}`, url: recUrl("/desordres"), body, meta: { photo: body.annotated?.dataUrl || body.photo?.dataUrl || current.photos.find((item) => item.id === body.photoId)?.url || null } });
         if (sent.queued) return drawReception();
         await refreshAll("Désordre enregistré.");
@@ -2424,7 +3080,7 @@
     const keepScroll = options?.keepScroll === true;
     const scrollY = window.scrollY;
     document.querySelectorAll(".tr-fab[data-rec]").forEach((node) => node.remove());
-    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|visites|reception|messages|photos|documents))?$/);
+    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|visites|reception|plans|messages|photos|documents))?$/);
     const visit = location.hash.match(/^#chantier\/([^/]+)\/visites\/(\d+|local-[0-9a-f-]{36})$/);
     net.cachedAt = null;
     drawNetBar();
