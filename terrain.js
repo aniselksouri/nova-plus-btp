@@ -463,7 +463,9 @@
         h("div", { class: "tr-bar", role: "img", "aria-label": `Avancement global ${pct(d.progress)}` }, h("span", { style: { width: `${Math.min(100, d.progress)}%` } })),
         h("p", { class: "tr-bar-note", text: `Avancement global ${pct(d.progress)} · pondéré par le montant des lots` }),
         h("div", { class: "tr-head-actions" }, [
-          d.canInvite ? h("button", { type: "button", class: "tr-share", onclick: linksSheet }, [h("span", { "aria-hidden": "true", text: "🔗" }), "Accès ST et client"]) : null,
+          // Deux accès bien séparés (demande d'Anis) : le client et le sous-traitant ne voient pas la même chose.
+          d.canInvite ? h("button", { type: "button", class: "tr-share", onclick: () => linksSheet("client") }, [h("span", { "aria-hidden": "true", text: "🏠" }), "Accès client"]) : null,
+          d.canInvite ? h("button", { type: "button", class: "tr-share", onclick: () => linksSheet("st") }, [h("span", { "aria-hidden": "true", text: "🦺" }), "Accès sous-traitant"]) : null,
           // Même chantier côté bureau (montants, marge, commandes, facturation) : on rouvre la fiche du bureau.
           h("a", { class: "tr-office", href: "/#chantiers", onclick: () => openInOffice(d.project.id) }, "Voir au bureau"),
         ]),
@@ -1050,18 +1052,22 @@
     });
   }
 
-  // ---------- Accès ST et client (liens personnels) ----------
-  // Un lien par personne ; le lien complet n'est montré qu'à la création (seule son empreinte est gardée).
-  function linksSheet() {
+  // ---------- Accès client / Accès sous-traitant (liens personnels) ----------
+  // Deux feuilles distinctes pour ne pas confondre. Un lien par personne ; le lien complet n'est montré qu'à la
+  // création (seule son empreinte est gardée). Chacun reçoit ensuite un e-mail quand on lui écrit dans son fil.
+  function linksSheet(kind) {
+    const st = kind === "st";
     const body = h("div", { class: "tr-links" }, h("p", { class: "tr-loading", text: "Chargement…" }));
     sheet({
-      title: "Accès ST et client",
-      intro: "Chacun ouvre la fiche du chantier par un lien personnel, sans compte : le ST voit ses lots, ses dates et le fil Équipe ; le client l'avancement, les photos visibles et le fil Client. Jamais un prix ni une note interne.",
+      title: st ? "Accès sous-traitant" : "Accès client",
+      intro: st
+        ? "Chaque sous-traitant ouvre le chantier par son lien personnel, sans compte : ses lots, ses dates à confirmer et le fil Équipe. Il reçoit un e-mail quand l'équipe écrit dans ce fil. Jamais un prix, jamais le fil Client ni une note interne."
+        : "Le client ouvre son chantier par un lien personnel, sans compte : l'avancement, les photos visibles et le fil Client. Il reçoit un e-mail quand vous lui écrivez dans ce fil. Jamais un prix, jamais le fil Équipe ni une note interne.",
       body, submitLabel: "Terminé", onSubmit: () => true,
     });
     const load = async () => {
       try {
-        drawLinks(body, await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/liens`), load);
+        drawLinks(body, await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/liens`), load, kind);
       } catch (failure) {
         fill(body, h("p", { class: "tr-sheet-error", text: failure.message }));
       }
@@ -1069,17 +1075,16 @@
     load();
   }
 
-  function drawLinks(box, data, reload) {
+  function drawLinks(box, data, reload, kind) {
     const status = (link) => {
       if (!link) return "Aucun lien";
       const seen = link.lastSeenAt ? `ouvert le ${dateFr(link.lastSeenAt, true)}` : "jamais ouvert";
       return `Lien actif · ${seen}`;
     };
     const activeFor = (kind, key) => data.links.find((link) => link.kind === kind && link.status === "active" && (kind === "client" || link.subcontractorKey === key));
-    const people = [
-      { kind: "client", key: null, name: data.client.name, sub: "Client", email: data.client.email },
-      ...data.subcontractors.map((st) => ({ kind: "st", key: st.key, name: st.name, sub: `ST · ${st.lots.join(", ")}`, email: st.email })),
-    ];
+    const people = kind === "st"
+      ? data.subcontractors.map((st) => ({ kind: "st", key: st.key, name: st.name, sub: `Sous-traitant · ${st.lots.join(", ")}`, email: st.email }))
+      : [{ kind: "client", key: null, name: data.client.name, sub: "Client", email: data.client.email }];
     fill(box,
       h("ul", { class: "tr-link-list" }, people.map((person) => {
         const link = activeFor(person.kind, person.key);
@@ -1098,7 +1103,7 @@
         draw();
         return row;
       })),
-      data.subcontractors.length ? null : h("p", { class: "tr-field-hint", text: "Aucun sous-traitant sur les lots de ce chantier." }),
+      kind === "st" && !data.subcontractors.length ? h("p", { class: "tr-field-hint", text: "Aucun sous-traitant sur les lots de ce chantier : affectez-en un à un lot au bureau." }) : null,
     );
   }
 
