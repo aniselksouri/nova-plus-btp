@@ -1462,16 +1462,57 @@ function renderProjectPaymentSchedule(project = activeProject()) {
     .join("");
 }
 
+// Ligne d'import qui empêche la validation : libellé vide, description que l'analyse du PDF n'a pas
+// trouvée (« Description à compléter », souvent une description écrite sur une autre ligne du PDF),
+// ou montant illisible. Les lignes fautives sont nommées et encadrées : sur 90 lignes, on les retrouve.
+function importLineProblem(line) {
+  const label = String(line?.label ?? "");
+  if (!label.trim()) return "libellé vide";
+  if (/Description à compléter/.test(label)) return "description à compléter";
+  if (!Number.isFinite(Number(line.amount))) return "montant invalide";
+  return "";
+}
+
+function importProblems(pending = state.pendingImport) {
+  return (pending?.lines || []).map((line, index) => ({ index, line, problem: importLineProblem(line) })).filter((item) => item.problem);
+}
+
+function importFixHint(line, problem) {
+  const page = line.page ? `, page ${line.page}` : "";
+  if (problem === "description à compléter") return `Description introuvable dans le PDF : recopiez-la depuis le PDF${page}.`;
+  if (problem === "libellé vide") return `Libellé vide : écrivez la désignation de la ligne${page ? ` (PDF${page})` : ""}.`;
+  return "Montant illisible : saisissez le montant HT de la ligne.";
+}
+
+function importLineRef({ index, line }) {
+  const code = (String(line.label || "").match(/^\d+(?:\.\d+)*/) || [""])[0];
+  return [`ligne ${index + 1}`, code ? `article ${code}` : "", line.page ? `page ${line.page} du PDF` : ""].filter(Boolean).join(", ");
+}
+
+function goToImportLine(index) {
+  const input = document.querySelector(`[data-import-edit="label"][data-import-index="${index}"]`);
+  if (!input) return false;
+  input.scrollIntoView({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  input.focus({ preventScroll: true });
+  if (/Description à compléter/.test(input.value)) {
+    const start = input.value.indexOf("Description à compléter");
+    input.setSelectionRange(start, start + "Description à compléter".length);
+  }
+  return true;
+}
+
 function renderPdf() {
   renderImportReview();
   elements.extractedLines.innerHTML = "";
   (state.pendingImport?.lines || state.extractedLines).forEach((line, index) => {
     if (!includesSearch(line.label, line.lot, line.amount)) return;
+    const problem = state.pendingImport ? importLineProblem(line) : "";
     const item = document.createElement("div");
-    item.className = "extract-row";
+    item.className = `extract-row${problem ? " needs-fix" : ""}`;
     item.innerHTML = `
       <div>
-        <input aria-label="Libellé ligne ${index + 1}" data-import-edit="label" data-import-index="${index}" value="${escapeHtml(line.label)}" />
+        <input aria-label="Libellé ligne ${index + 1}" data-import-edit="label" data-import-index="${index}" value="${escapeHtml(line.label)}"${problem ? ' aria-invalid="true"' : ""} />
+        ${problem ? `<p class="import-fix-note">${escapeHtml(importFixHint(line, problem))}</p>` : ""}
         <small>${line.page ? `Page ${line.page} · ` : ""}${escapeHtml(line.raw || "Ligne ajoutée manuellement")}</small>
       </div>
       <div class="import-edit-controls">
@@ -1526,6 +1567,15 @@ function renderImportReview() {
     ${pending.document ? renderDocumentLink("Ouvrir le PDF source", pending.document) : ""}
     <p>${pending.mode === "amendment" ? `Avenant ajouté au chantier : ${escapeHtml(state.projects.find((project) => project.id === pending.targetProjectId)?.name || "introuvable")}` : "Nouveau chantier"} · Comparez les lignes au PDF : les regroupements restent modifiables.</p>
     ${!ok ? `<label class="import-confirm"><input type="checkbox" data-confirm-import-total ${pending.confirmedTotal ? "checked" : ""} /> J’ai vérifié les lignes et le total HT dans le PDF (${money(extractedTotal)}).</label>` : ""}
+    ${(() => {
+      const problems = importProblems(pending);
+      if (!problems.length) return "";
+      return `<div class="import-fix-banner" role="status">
+        <strong>${problems.length} ligne${problems.length > 1 ? "s" : ""} à compléter avant de valider</strong>
+        <span>${problems.slice(0, 4).map((item) => escapeHtml(importLineRef(item))).join(" · ")}${problems.length > 4 ? ` · et ${problems.length - 4} autre(s)` : ""}</span>
+        <button class="upload-button compact" type="button" data-goto-import-line="${problems[0].index}">Aller à la ligne ${problems[0].index + 1}</button>
+      </div>`;
+    })()}
     <div class="review-actions">
       <button class="upload-button compact" type="button" data-add-import-line>Ajouter une ligne</button>
       <button class="upload-button compact" type="button" data-cancel-import>Annuler</button>
@@ -3916,8 +3966,12 @@ async function handleOrderPdfChoice(file) {
 function validatePendingImport() {
   const pending = state.pendingImport;
   if (!pending?.lines?.length) return;
-  if (pending.lines.some((line) => !line.label.trim() || /Description à compléter/.test(line.label) || !Number.isFinite(Number(line.amount)))) {
-    alert("Renseignez un libellé et un montant valide pour chaque ligne, notamment les descriptions à compléter."); return;
+  const problems = importProblems(pending);
+  if (problems.length) {
+    const list = problems.slice(0, 6).map((item) => `• ${importLineRef(item)} : ${item.problem}`).join("\n");
+    alert(`${problems.length === 1 ? "Une ligne est" : `${problems.length} lignes sont`} à compléter avant de valider :\n${list}${problems.length > 6 ? `\n• et ${problems.length - 6} autre(s)` : ""}\n\nElle${problems.length > 1 ? "s sont encadrées" : " est encadrée"} en rouge ; recopiez la description depuis le PDF.`);
+    if (!goToImportLine(problems[0].index) && searchTerm()) alert("La recherche en cours masque cette ligne : videz le champ de recherche.");
+    return;
   }
   const total = roundCurrency(pending.lines.reduce((sum, line) => sum + Number(line.amount), 0));
   const detected = pending.totalVerified && pending.detectedTotal !== null && pending.detectedTotal !== undefined;
@@ -4713,6 +4767,13 @@ function bindClientFeedbackEvents() {
       if (input.dataset.importEdit === "amount" && (!input.value.trim() || !Number.isFinite(Number(input.value)))) { alert("Montant invalide."); renderPdf(); return; }
       line[input.dataset.importEdit] = input.dataset.importEdit === "amount" ? Number(input.value) : input.value;
       state.pendingImport.confirmedTotal = false;
+      const row = input.closest(".extract-row");
+      const fixed = row?.classList.contains("needs-fix") && !importLineProblem(line);
+      if (fixed) {
+        row.classList.remove("needs-fix");
+        row.querySelector(".import-fix-note")?.remove();
+        row.querySelector('[aria-invalid="true"]')?.removeAttribute("aria-invalid");
+      }
       saveState(); renderImportReview();
     }
   });
@@ -4732,6 +4793,11 @@ function bindClientFeedbackEvents() {
       if (!project || !confirm("Retirer ce règlement du suivi ?")) return;
       project.subcontractorPayments = (project.subcontractorPayments || []).filter((payment) => payment.id !== paymentButton.dataset.deleteStPayment);
       saveState(); renderSubcontractors(); return;
+    }
+    const gotoLine = event.target.closest("[data-goto-import-line]");
+    if (gotoLine) {
+      if (!goToImportLine(Number(gotoLine.dataset.gotoImportLine)) && searchTerm()) alert("La recherche en cours masque cette ligne : videz le champ de recherche.");
+      return;
     }
     if (event.target.closest("[data-add-import-line]") && state.pendingImport) {
       state.pendingImport.lines.push({ label: "Ligne à compléter", lot: "À classer", amount: 0 });
