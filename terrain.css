@@ -469,3 +469,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tr-warranty-head .tr-section-title { margin: 0; }
 .tr-warranty .tr-field-hint { margin: 0; }
 .tr-field[hidden] { display: none; }
+
+/* PV chez le client pour signature à distance */
+.tr-rec-remote { margin-top: 14px; padding-right: 16px; }
+.tr-rec-remote .tr-plan-actions { margin-top: 12px; }
+.tr-rec-remote .tr-btn.ghost { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.tr-rec-remote .tr-field-hint { color: #a9adba; }
+.tr-visit-close .tr-btn.ghost.wide { margin-top: 8px; }

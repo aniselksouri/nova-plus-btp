@@ -1895,13 +1895,14 @@
       return fill(recBox, h("div", { class: "tr-empty-block" }, [
         h("strong", { text: "Réception des travaux" }),
         h("p", { text: canWrite
-          ? "En fin de chantier, avec le client : relevez les réserves lot par lot, photo à l'appui, puis faites-lui signer le PV sur ce téléphone. Chaque ST reçoit ses réserves et les lève par son lien."
+          ? "En fin de chantier, avec le client : relevez les réserves lot par lot, photo à l'appui, puis faites-lui signer le PV sur ce téléphone, ou envoyez-le-lui pour qu'il le signe à distance. Chaque ST reçoit ses réserves et les lève par son lien."
           : "Le chargé de projet ouvre la réception en fin de chantier, avec le client." }),
         canWrite ? h("button", { type: "button", class: "tr-btn primary", text: "Commencer la réception", onclick: startReception }) : null,
       ]));
     }
     const draft = reception.status === "draft";
-    const editable = draft && canWrite;
+    const sentOut = draft && Boolean(reception.remoteSentAt);
+    const editable = draft && canWrite && !sentOut;
     const groups = new Map();
     for (const reserve of reserves) {
       if (!groups.has(reserve.lotId)) groups.set(reserve.lotId, { title: reserve.lotName, subtitle: reserve.subcontractor, items: [] });
@@ -1910,10 +1911,11 @@
     const open = reserves.filter((reserve) => reserve.status !== "lifted").length;
     fill(recBox,
       draft ? h("section", { class: "tr-visit-form" }, [
-        h("p", { class: "tr-rec-lead" }, [h("strong", { text: "Brouillon du PV" }), ` · ${reserves.length} réserve${reserves.length > 1 ? "s" : ""}`]),
+        h("p", { class: "tr-rec-lead" }, [h("strong", { text: sentOut ? "PV envoyé au client" : "Brouillon du PV" }), ` · ${reserves.length} réserve${reserves.length > 1 ? "s" : ""}`]),
         h("label", { class: "tr-field" }, [h("span", { text: "Date de la réception" }), h("input", { type: "date", value: reception.receivedOn, max: recData.today, disabled: !editable, onchange: (event) => event.target.value && patchReception({ receivedOn: event.target.value }) })]),
         h("label", { class: "tr-field" }, [h("span", { text: "Présents" }), h("input", { type: "text", maxlength: 300, value: reception.attendees, placeholder: "Client, ST présents…", disabled: !editable, onchange: (event) => patchReception({ attendees: event.target.value }) })]),
       ]) : signedBlock(open),
+      sentOut ? remoteBlock() : null,
       !draft && recData.subcontractors.length ? h("section", { class: "tr-rec-sts" }, [
         h("h2", { class: "tr-section-title", text: "Par sous-traitant" }),
         h("ul", {}, recData.subcontractors.map((st) => h("li", {}, [
@@ -1941,7 +1943,8 @@
       ]) : null,
       editable ? h("div", { class: "tr-visit-close" }, [
         h("button", { type: "button", class: "tr-btn primary wide", text: "Faire signer le PV au client", onclick: signReceptionSheet }),
-        h("p", { class: "tr-field-hint", text: "Le PV est alors figé : plus d'ajout ni de modification. Le solde client devient exigible dans Paiements." }),
+        recData.remoteReady ? h("button", { type: "button", class: "tr-btn ghost wide", text: "Client absent : lui envoyer le PV à signer", onclick: remoteReceptionSheet }) : null,
+        h("p", { class: "tr-field-hint", text: "Une fois signé, le PV est figé : plus d'ajout ni de modification. Le solde client devient exigible dans Paiements." }),
         h("button", { type: "button", class: "tr-link", text: "Annuler cette réception", onclick: cancelReception }),
       ]) : null,
     );
@@ -1953,7 +1956,7 @@
     const { reception, sends, canWrite, emailReady } = recData;
     return h("section", { class: "tr-notice tr-visit-done" }, [
       h("strong", { text: `PV signé le ${isoDay(reception.receivedOn)}` }),
-      h("p", { class: open ? "warn" : "ok", text: `Par ${reception.signerName}${reception.signedBy ? `, recueilli par ${reception.signedBy}` : ""} · ${recData.reserves.length ? (open ? `${open} réserve${open > 1 ? "s" : ""} à lever` : "toutes les réserves sont levées") : "sans réserve"}` }),
+      h("p", { class: open ? "warn" : "ok", text: `${reception.signedRemotely ? "Signé à distance par" : "Par"} ${reception.signerName}${reception.signedBy ? `, recueilli par ${reception.signedBy}` : ""} · ${recData.reserves.length ? (open ? `${open} réserve${open > 1 ? "s" : ""} à lever` : "toutes les réserves sont levées") : "sans réserve"}` }),
       h("div", { class: "tr-plan-actions" }, [
         h("a", { class: "tr-btn ghost", href: reception.pdfUrl, target: "_blank", rel: "noopener", text: "Ouvrir le PV" }),
         canWrite ? h("button", { type: "button", class: "tr-btn primary", text: "Envoyer par e-mail", onclick: sendReceptionSheet, disabled: !emailReady }) : null,
@@ -2148,6 +2151,70 @@
       clear: () => (context.clearRect(0, 0, canvas.width, canvas.height), (empty = true), wrap.classList.remove("signed")),
       toDataUrl: () => canvas.toDataURL("image/png"),
     };
+  }
+
+  // PV chez le client (signature à distance) : suivi du lien, relance, annulation (le brouillon se rouvre).
+  function remoteBlock() {
+    const remote = recData.remote || {};
+    const { canWrite } = recData;
+    const waiting = remote.status === "pending";
+    const steps = [
+      `Envoyé le ${dateFr(remote.sentAt || recData.reception.remoteSentAt, true)}${remote.email ? ` à ${remote.email}` : ""}`,
+      remote.viewedAt ? `ouvert le ${dateFr(remote.viewedAt, true)}` : "pas encore ouvert",
+    ];
+    return h("section", { class: "tr-notice tr-rec-remote" }, [
+      h("strong", { text: waiting ? "PV chez le client pour signature" : `Lien ${String(remote.statusLabel || "inactif").toLowerCase()}` }),
+      h("p", { class: waiting ? "" : "warn", text: `${steps.join(" · ")}.${waiting && remote.expiresAt ? ` Lien valable jusqu'au ${dateFr(remote.expiresAt)}.` : ""}` }),
+      h("p", { class: "tr-field-hint", text: "Le PV est figé tant que le client n'a pas signé : il signe exactement ce qu'il a reçu. Pour corriger une réserve, annulez l'envoi." }),
+      canWrite ? h("div", { class: "tr-plan-actions" }, [
+        h("button", { type: "button", class: "tr-btn primary", text: waiting ? "Relancer" : "Envoyer un nouveau lien", onclick: resendRemote }),
+        h("button", { type: "button", class: "tr-btn ghost", text: "Annuler l'envoi", onclick: cancelRemote }),
+      ]) : null,
+    ]);
+  }
+
+  function remoteReceptionSheet() {
+    if (pendingFor("reserve").length) return toast("Des réserves attendent encore le réseau : envoyez le PV une fois qu'elles sont parties, pour qu'elles y figurent.", "error");
+    const count = recData.reserves.length;
+    const contact = recData.remoteContact || {};
+    const name = h("input", { type: "text", maxlength: 160, required: true, value: contact.name || recData.defaultSigner || "", autocomplete: "name" });
+    const email = h("input", { type: "email", required: true, value: contact.email || "", autocomplete: "email", placeholder: "client@adresse.fr" });
+    const phone = h("input", { type: "tel", value: contact.phone || "", autocomplete: "tel", placeholder: "06 12 34 56 78" });
+    sheet({
+      title: "Envoyer le PV à signer",
+      intro: `${count ? `PV avec ${count} réserve${count > 1 ? "s" : ""}` : "PV sans réserve"}. Le client le reçoit par e-mail, confirme son identité par un code et signe depuis son téléphone. Jusqu'à sa signature, le PV ne peut plus être modifié.`,
+      body: [
+        h("label", { class: "tr-field" }, [h("span", { text: "Maître d'ouvrage (signataire)" }), name]),
+        h("label", { class: "tr-field" }, [h("span", { text: "E-mail" }), email]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Mobile (code par SMS, sinon par e-mail)" }), phone]),
+      ],
+      submitLabel: "Envoyer le PV",
+      onSubmit: async () => {
+        if (!name.value.trim()) throw new Error("Indiquez le nom du signataire.");
+        if (!email.value.trim()) throw new Error("Indiquez l'e-mail du client.");
+        await api(recUrl("/distance"), { method: "POST", body: { signerName: name.value, email: email.value, phone: phone.value } });
+        await refreshAll(`PV envoyé à ${email.value.trim()}.`);
+      },
+    });
+  }
+
+  async function resendRemote() {
+    try {
+      await api(recUrl("/distance/relancer"), { method: "POST", body: {} });
+      await refreshAll("Nouveau lien envoyé au client. L'ancien ne marche plus.");
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  async function cancelRemote() {
+    if (!confirm("Annuler l'envoi ? Le lien du client ne marchera plus et le PV redevient modifiable.")) return;
+    try {
+      await api(recUrl("/distance/annuler"), { method: "POST", body: {} });
+      await refreshAll("Envoi annulé : le PV est de nouveau modifiable.");
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
   }
 
   function signReceptionSheet() {
