@@ -10,7 +10,9 @@
   const TOKEN = decodeURIComponent(location.hash.slice(1));
   const MAX_SIDE = 1800;
   const view = document.getElementById("view");
-  const state = { data: null, tab: null, replyTo: null, photo: null, draft: "" };
+  // « ?onglet=messages » : ouverture depuis l'e-mail de notification, directement sur le fil (marqué lu).
+  const START_TAB = new URLSearchParams(location.search).get("onglet") === "messages" ? "messages" : null;
+  const state = { data: null, tab: START_TAB, replyTo: null, photo: null, draft: "" };
 
   function h(tag, attrs = {}, children = []) {
     const node = document.createElement(tag);
@@ -527,5 +529,5 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && state.data && !document.querySelector(".iv-overlay") && !state.draft && !state.photo) load();
   });
-  load();
+  load({ scroll: Boolean(START_TAB) });
 })();
