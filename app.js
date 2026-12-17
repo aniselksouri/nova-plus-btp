@@ -550,6 +550,43 @@ function activeProject() {
   return state.projects.find((project) => project.id === state.activeProjectId) || state.projects[0];
 }
 
+// Chantier créé par « Nouveau chantier » et resté vide (ni lot, ni document, ni devis) : l'import d'un
+// devis le complète au lieu d'en créer un second (doublons « Nouveau chantier N » vides, retour HSM du 17/12).
+function isBlankProject(project) {
+  if (!project) return false;
+  const lots = Array.isArray(project.lots) ? project.lots : [];
+  return !project.quoteFile && !(project.documents || []).length && !(project.amendments || []).length
+    && !(project.supplyOrders || []).length
+    && lots.every((lot) => !Number(lot.sale) && !(lot.extractedLines || []).length && !Number(lot.progress));
+}
+
+const PLACEHOLDER_CLIENT = "Client à renseigner";
+const PLACEHOLDER_ADDRESS = "Adresse à renseigner";
+const DRAFT_DELETE_DAYS = 14;
+
+function projectCreatedAt(project) {
+  const stamp = Date.parse(project?.createdAt || "");
+  if (Number.isFinite(stamp)) return stamp;
+  const fromId = Number(String(project?.id || "").match(/^(?:chantier|pdf)-(\d{12,})$/)?.[1]);
+  return Number.isFinite(fromId) && fromId > 0 ? fromId : null;
+}
+
+// Même règle que le serveur (lib/state-store.js) : hors administrateur, on ne supprime qu'un chantier vide
+// ou un devis importé depuis moins de 14 jours qui n'a encore rien (avancement, facture réglée, avenant,
+// commande). Le serveur vérifie en plus les données terrain. Tout part dans la corbeille, restaurable.
+function canDeleteProject(project) {
+  const user = window.NovaSession?.user;
+  if (!user || !project) return false;
+  if (user.role === "admin") return true;
+  if (!window.NovaSession?.can?.("projects.delete_draft")) return false;
+  if (isBlankProject(project)) return true;
+  const created = projectCreatedAt(project);
+  if (!created || Date.now() - created > DRAFT_DELETE_DAYS * 86400000) return false;
+  return !(project.lots || []).some((lot) => Number(lot.progress) > 0)
+    && !(project.invoices || []).some((invoice) => invoice.status === "done")
+    && !(project.amendments || []).length && !(project.supplyOrders || []).length;
+}
+
 function money(value) {
   return formatter.format(value || 0);
 }
@@ -973,11 +1010,36 @@ function renderLotSubcontractorSelect() {
   elements.lotSubcontractorSelect.innerHTML = subcontractorOptions("");
 }
 
-// Budget ST max figé à la signature du devis (patron uniquement, cahier des charges § 3.2 et § 6).
+// Prix maximum de la main d'œuvre (sous-traitant ou salariés) pour tenir la marge visée.
+// Devis signé dans Nova : budget figé à la signature (lot.stBudget). Devis importé en PDF : calculé ici,
+// vente HT − marge visée − matériaux − commission − autres frais (retour HSM du 17/12, Hans).
+// Visible du patron et du chargé de projet (droit quotes.st_budget, accord d'Anis du 17/12).
+function stBudgetFor(lot) {
+  if (lot.stBudget !== undefined && lot.stBudget !== null && lot.stBudget !== "") return { value: Number(lot.stBudget), frozen: true };
+  const sale = Number(lot.sale || 0);
+  if (!(sale > 0)) return null;
+  const target = Number(lot.targetMargin || state.settings.targetMargin || 0);
+  const value = sale * (1 - target / 100) - Number(lot.material || 0) - commercialCost(lot) - Number(lot.other || 0);
+  return { value: roundCurrency(value), frozen: false, target };
+}
+
+function stBudgetHtml(lot) {
+  const budget = stBudgetFor(lot);
+  if (!budget) return "";
+  const who = laborType(lot) === "subcontractor" ? "Prix ST max" : "Main d'œuvre max";
+  const labor = Number(lot.labor || 0);
+  const remaining = budget.value - labor;
+  const target = budget.frozen ? lot.targetMargin : budget.target;
+  const title = `${who} = vente HT − marge visée${target ? ` ${String(target).replace(".", ",")} %` : ""} − matériaux − commission${budget.frozen ? " (figé à la signature du devis)" : " − autres frais"}`;
+  const tone = budget.value <= 0 ? "over" : labor > 0 && remaining < 0 ? "over" : "ok";
+  const detail = budget.value <= 0 ? "Marge visée impossible à tenir"
+    : labor > 0 ? `${remaining >= 0 ? "Reste" : "Dépassement"} ${remaining >= 0 ? "+" : "−"}${money(Math.abs(remaining))}` : `pour ${target ? `${String(target).replace(".", ",")} %` : "la marge visée"} de marge`;
+  return `<span class="st-budget ${tone}" data-row-field="stBudget" title="${escapeHtml(title)}">${who} ${money(Math.max(budget.value, 0))}<br>${detail}</span>`;
+}
+
 function renderStBudget(lot) {
-  if (lot.stBudget === undefined || lot.stBudget === null || window.NovaSession?.user?.role !== "admin") return "";
-  const remaining = Number(lot.stBudget) - Number(lot.labor || 0);
-  return `<span class="st-budget ${remaining >= 0 ? "ok" : "over"}" title="Budget ST max = vente HT − marge visée${lot.targetMargin ? ` ${lot.targetMargin} %` : ""} − matériaux − commission">Budget ST max ${money(lot.stBudget)}<br>${remaining >= 0 ? "Reste" : "Dépassement"} ${remaining >= 0 ? "+" : "−"}${money(Math.abs(remaining))}</span>`;
+  if (!window.NovaSession?.can?.("quotes.st_budget")) return "";
+  return stBudgetHtml(lot);
 }
 
 function renderLots() {
@@ -1170,6 +1232,8 @@ function updateLotRow(row, lot) {
   row.querySelector('[data-row-field="profit"]').textContent = hasCost ? money(profit) : "—";
   row.querySelector('[data-row-field="suggested"]').textContent = hasCost ? money(suggested) : "À renseigner";
   row.querySelector('[data-row-field="status"]').innerHTML = `<span class="badge ${status}">${statusLabel(status)}</span>`;
+  const budgetCell = row.querySelector('[data-row-field="stBudget"]');
+  if (budgetCell) budgetCell.outerHTML = renderStBudget(lot) || "";
 }
 
 function renderSummary() {
@@ -1397,7 +1461,7 @@ function renderProjectCard(project) {
       <div class="project-card-actions">
         <button type="button" data-select-project="${project.id}">Ouvrir le chantier</button>
         <button type="button" class="${project.archived ? "restore-button" : "archive-button"}" data-toggle-project-archive="${project.id}">${project.archived ? "Restaurer" : "Archiver"}</button>
-        ${window.NovaSession?.user?.role === "admin" ? `<button type="button" class="danger-button" data-delete-project="${project.id}">Supprimer</button>` : ""}
+        ${canDeleteProject(project) ? `<button type="button" class="danger-button" data-delete-project="${project.id}">Supprimer</button>` : ""}
       </div>
     </article>
   `;
@@ -1565,7 +1629,7 @@ function renderImportReview() {
       </article>
     </div>
     ${pending.document ? renderDocumentLink("Ouvrir le PDF source", pending.document) : ""}
-    <p>${pending.mode === "amendment" ? `Avenant ajouté au chantier : ${escapeHtml(state.projects.find((project) => project.id === pending.targetProjectId)?.name || "introuvable")}` : "Nouveau chantier"} · Comparez les lignes au PDF : les regroupements restent modifiables.</p>
+    <p>${pending.mode === "amendment" ? `Avenant ajouté au chantier : ${escapeHtml(state.projects.find((project) => project.id === pending.targetProjectId)?.name || "introuvable")}` : pending.targetProjectId && state.projects.some((project) => project.id === pending.targetProjectId) ? `Le devis complète le chantier vide : ${escapeHtml(state.projects.find((project) => project.id === pending.targetProjectId).name)}` : "Nouveau chantier"} · Comparez les lignes au PDF : les regroupements restent modifiables.</p>
     ${!ok ? `<label class="import-confirm"><input type="checkbox" data-confirm-import-total ${pending.confirmedTotal ? "checked" : ""} /> J’ai vérifié les lignes et le total HT dans le PDF (${money(extractedTotal)}).</label>` : ""}
     ${(() => {
       const problems = importProblems(pending);
@@ -3309,11 +3373,11 @@ function bindEvents() {
         alert("Impossible de supprimer le dernier chantier.");
         return;
       }
-      if (window.NovaSession?.user?.role !== "admin") {
-        alert("Seul l'administrateur peut supprimer un chantier. Archivez-le plutôt : il reste consultable et restaurable.");
+      if (!canDeleteProject(project)) {
+        alert("Ce chantier a déjà des données : seul l'administrateur peut le supprimer. Archivez-le plutôt : il reste consultable et restaurable.");
         return;
       }
-      if (!confirm(`Supprimer le chantier "${project.name}" ?\n\nIl disparaît de la liste pour tout le monde. Une copie complète est gardée dans la corbeille (Administration → Sécurité des données) et peut être restaurée.`)) return;
+      if (!confirm(`Supprimer le chantier "${project.name}" ?\n\nIl disparaît de la liste pour tout le monde. Une copie complète est gardée dans la corbeille et l'administrateur peut la restaurer.`)) return;
       state.projects = state.projects.filter((item) => item.id !== project.id);
       if (state.activeProjectId === project.id) {
         state.activeProjectId = state.projects[0]?.id || "";
@@ -3567,8 +3631,11 @@ function bindEvents() {
 
 
   elements.newProjectButton.addEventListener("click", () => {
-    const newProject = createNewProject();
-    state.projects.push(newProject);
+    // Un chantier vide jamais renseigné existe déjà : on le rouvre au lieu d'en empiler un autre.
+    const untouched = state.projects.find((project) => !project.archived && isBlankProject(project)
+      && /^Nouveau chantier \d+$/.test(project.name || "") && project.client === PLACEHOLDER_CLIENT && project.address === PLACEHOLDER_ADDRESS);
+    const newProject = untouched || createNewProject();
+    if (!untouched) state.projects.push(newProject);
     state.activeProjectId = newProject.id;
     state.activeView = "dashboard";
     saveState();
@@ -3870,7 +3937,8 @@ function csvCell(value) {
 }
 
 async function handlePdfChoice(file, mode = "new") {
-  const targetProjectId = mode === "amendment" ? activeProject().id : null;
+  const current = activeProject();
+  const targetProjectId = mode === "amendment" ? current.id : (isBlankProject(current) && !current.archived ? current.id : null);
   if (!file) return;
   if (!window.pdfjsLib) {
     elements.pdfStatus.textContent = "PDF.js indisponible. Vérifiez la connexion internet.";
@@ -4004,8 +4072,26 @@ function validatePendingImport() {
     });
     project.amendments = [...(project.amendments || []), { id: amendmentId, fileName: pending.fileName, amount: total, createdAt: new Date().toISOString() }];
   } else {
-    project = createProjectFromPdf(pending.fileName, pending.lines, pending.rawText);
-    state.projects.unshift(project);
+    const imported = createProjectFromPdf(pending.fileName, pending.lines, pending.rawText);
+    const blank = pending.targetProjectId ? state.projects.find((item) => item.id === pending.targetProjectId) : null;
+    if (blank && isBlankProject(blank)) {
+      // Le chantier vide créé juste avant reçoit le devis : on garde ce que l'utilisateur y a déjà saisi.
+      const renamed = blank.name && !/^Nouveau chantier \d+$/.test(blank.name);
+      Object.assign(blank, {
+        ...imported,
+        id: blank.id,
+        createdAt: blank.createdAt || imported.createdAt,
+        name: renamed ? blank.name : imported.name,
+        client: blank.client && blank.client !== PLACEHOLDER_CLIENT ? blank.client : imported.client,
+        address: blank.address && blank.address !== PLACEHOLDER_ADDRESS ? blank.address : imported.address,
+        archived: false,
+        archivedAt: "",
+      });
+      project = blank;
+    } else {
+      project = imported;
+      state.projects.unshift(project);
+    }
   }
   if (pending.document) {
     project.documents = [...(project.documents || []), { id: crypto.randomUUID(),
@@ -4027,8 +4113,9 @@ function createNewProject() {
   return {
     id: `chantier-${Date.now()}`,
     name: `Nouveau chantier ${count}`,
-    client: "Client à renseigner",
-    address: "Adresse à renseigner",
+    client: PLACEHOLDER_CLIENT,
+    address: PLACEHOLDER_ADDRESS,
+    createdAt: new Date().toISOString(),
     startDate: localIsoDate(today),
     endDate: "",
     status: "Devis",
@@ -4527,8 +4614,9 @@ function createProjectFromPdf(fileName, extractedLines = state.extractedLines, r
   return {
     id: `pdf-${Date.now()}`,
     name: `${title} - à qualifier`,
-    client: "Client à renseigner",
-    address: "Adresse à renseigner",
+    client: PLACEHOLDER_CLIENT,
+    address: PLACEHOLDER_ADDRESS,
+    createdAt: new Date().toISOString(),
     startDate: todayIso,
     endDate: localIsoDate(end),
     status: "Devis importé",
