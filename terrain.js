@@ -395,7 +395,8 @@
   }
 
   function card(c) {
-    return h("a", { class: "tr-card", href: `#chantier/${encodeURIComponent(c.id)}` }, [
+    return h("a", { class: `tr-card ${c.coverUrl ? "has-cover" : ""}`, href: `#chantier/${encodeURIComponent(c.id)}` }, [
+      c.coverUrl ? h("span", { class: "tr-card-cover", style: { backgroundImage: `url("${c.coverUrl}")` }, "aria-hidden": "true" }) : null,
       h("div", { class: "tr-card-top" }, [
         h("div", { class: "tr-card-names" }, [h("strong", { text: c.name }), h("span", { text: [c.client, c.address].filter(Boolean).join(" · ") })]),
         ring(c.progress),
@@ -453,6 +454,10 @@
     fill(root,
       h("header", { class: "tr-head" }, [
         h("a", { class: "tr-back", href: "#", "aria-label": "Retour à mes chantiers" }, "‹ Chantiers"),
+        d.project.coverUrl ? h("button", {
+          type: "button", class: "tr-cover", style: { backgroundImage: `url("${d.project.coverUrl}")` }, "aria-label": "Photo de couverture du chantier",
+          onclick: () => (d.canWrite ? coverSheet() : viewer({ url: d.project.coverUrl, caption: "Photo de couverture" })),
+        }, d.canWrite ? h("span", { class: "tr-cover-edit", text: "Changer" }) : null) : null,
         h("div", { class: "tr-head-main" }, [
           h("div", { class: "tr-head-names" }, [
             h("h1", { class: "tr-title small", text: d.project.name }),
@@ -468,6 +473,7 @@
           d.canInvite ? h("button", { type: "button", class: "tr-share", onclick: () => linksSheet("st") }, [h("span", { "aria-hidden": "true", text: "🦺" }), "Accès sous-traitant"]) : null,
           // Même chantier côté bureau (montants, marge, commandes, facturation) : on rouvre la fiche du bureau.
           h("a", { class: "tr-office", href: "/#chantiers", onclick: () => openInOffice(d.project.id) }, "Voir au bureau"),
+          d.canWrite && !d.project.coverUrl ? h("button", { type: "button", class: "tr-share", onclick: coverSheet }, [h("span", { "aria-hidden": "true", text: "📷" }), "Photo de couverture"]) : null,
         ]),
       ]),
       // Seuls les onglets restent fixés en haut : sur téléphone, l'écran reste au contenu.
@@ -1014,42 +1020,166 @@
     });
   }
 
+  // Plusieurs photos d'un coup (retours HSM du 17/12) : l'appareil photo ou la galerie du téléphone
+  // (sélection multiple). Chaque photo part séparément (une saisie par photo, gardée sur le téléphone sans réseau) :
+  // si l'envoi s'arrête en route, celles déjà parties restent et les autres restent dans la feuille.
+  const MAX_BATCH = 30;
+  function multiPhotoField(onChange) {
+    const photos = [];
+    const grid = h("div", { class: "tr-multi-grid" });
+    const status = h("p", { class: "tr-field-hint tr-multi-status", role: "status" });
+    const draw = () => {
+      fill(grid, photos.map((photo, index) => h("span", { class: "tr-multi-tile", style: { backgroundImage: `url("${photo.dataUrl}")` } }, [
+        h("button", { type: "button", class: "tr-multi-remove", "aria-label": `Retirer la photo ${index + 1}`, text: "×", onclick: () => (photos.splice(index, 1), draw()) }),
+      ])));
+      status.textContent = photos.length ? `${photos.length} photo${photos.length > 1 ? "s" : ""} prête${photos.length > 1 ? "s" : ""}` : "Aucune photo choisie";
+      onChange(photos.length, node);
+    };
+    const add = async (input) => {
+      const files = [...(input.files || [])];
+      input.value = "";
+      if (!files.length) return;
+      const room = MAX_BATCH - photos.length;
+      if (files.length > room) toast(`${MAX_BATCH} photos au maximum par envoi : les ${files.length - Math.max(0, room)} dernières sont ignorées.`, "warn");
+      let failed = 0;
+      for (const [index, file] of files.slice(0, Math.max(0, room)).entries()) {
+        status.textContent = `Préparation ${index + 1}/${Math.min(files.length, room)}…`;
+        try {
+          photos.push(await readPhoto(file));
+        } catch {
+          failed += 1;
+        }
+      }
+      draw();
+      if (failed) toast(`${failed} fichier${failed > 1 ? "s" : ""} illisible${failed > 1 ? "s" : ""} ignoré${failed > 1 ? "s" : ""}.`, "warn");
+    };
+    const camera = h("input", { type: "file", accept: "image/*", capture: "environment", class: "tr-visually-hidden", onchange: (event) => add(event.target) });
+    const library = h("input", { type: "file", accept: "image/*", multiple: true, class: "tr-visually-hidden", onchange: (event) => add(event.target) });
+    const node = h("div", { class: "tr-multi" }, [
+      h("div", { class: "tr-multi-actions" }, [
+        h("label", { class: "tr-btn primary" }, [camera, "Prendre une photo"]),
+        h("label", { class: "tr-btn ghost" }, [library, "Choisir plusieurs photos"]),
+      ]),
+      grid,
+      status,
+    ]);
+    draw();
+    return { node, photos, draw };
+  }
+
   function photoSheet() {
-    const photo = photoField("Prendre ou choisir une photo");
+    const field = multiPhotoField((count, node) => {
+      const button = node.closest("form")?.querySelector("button[type=submit]");
+      if (button) button.textContent = count > 1 ? `Ajouter les ${count} photos` : "Ajouter la photo";
+    });
     const lot = h("select", {}, [h("option", { value: "", text: "Tout le chantier" }), ...current.lots.map((item) => h("option", { value: item.id, text: item.name }))]);
     const caption = h("input", { type: "text", maxlength: 300, placeholder: "Facultatif : mur nord, avant pose…" });
     const roomList = [...new Set(current.photos.map((item) => item.room).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
     const room = h("input", { type: "text", maxlength: 80, list: "tr-photo-rooms", placeholder: "Facultatif : cuisine, salle de bain…" });
     const internal = h("input", { type: "checkbox" });
     sheet({
-      title: "Ajouter une photo",
-      intro: current.project.name,
+      title: "Ajouter des photos",
+      intro: `${current.project.name} · lot, pièce et légende s'appliquent à toutes les photos choisies.`,
       body: [
-        photo.node,
+        field.node,
         h("label", { class: "tr-field" }, [h("span", { text: "Lot" }), lot]),
         h("label", { class: "tr-field" }, [h("span", { text: "Pièce" }), room, h("datalist", { id: "tr-photo-rooms" }, roomList.map((value) => h("option", { value })))]),
         h("label", { class: "tr-field" }, [h("span", { text: "Légende" }), caption]),
-        h("label", { class: "tr-check" }, [internal, h("span", { text: "Photo interne (jamais montrée au client)" })]),
+        h("label", { class: "tr-check" }, [internal, h("span", { text: "Photos internes (jamais montrées au client)" })]),
       ],
       submitLabel: "Ajouter la photo",
       onSubmit: async () => {
-        if (!photo.value) throw new Error("Prenez ou choisissez une photo.");
+        if (!field.photos.length) throw new Error("Prenez ou choisissez au moins une photo.");
         const lotName = current.lots.find((item) => item.id === lot.value)?.name || "";
-        const sent = await submit({
-          kind: "photo", label: `Photo${lotName ? ` · ${lotName}` : ""}${caption.value ? ` · ${caption.value}` : ""}`,
-          url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/photos`,
-          body: { photo: photo.value, lotId: lot.value || null, caption: caption.value, internal: internal.checked, room: room.value.trim() || undefined },
-          meta: { photo: photo.value.dataUrl, caption: caption.value, internal: internal.checked },
-        });
-        if (sent.queued) {
+        const total = field.photos.length;
+        let sent = 0;
+        let queued = 0;
+        try {
+          while (field.photos.length) {
+            const photo = field.photos[0];
+            const result = await submit({
+              kind: "photo", label: `Photo${lotName ? ` · ${lotName}` : ""}${caption.value ? ` · ${caption.value}` : ""}${total > 1 ? ` (${sent + queued + 1}/${total})` : ""}`,
+              url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/photos`,
+              body: { photo, lotId: lot.value || null, caption: caption.value, internal: internal.checked, room: room.value.trim() || undefined },
+              meta: { photo: photo.dataUrl, caption: caption.value, internal: internal.checked },
+            });
+            field.photos.shift();
+            if (result.queued) queued += 1;
+            else sent += 1;
+          }
+        } catch (failure) {
+          if (!sent && !queued) throw failure;
+          // Une partie est partie : on l'affiche, le reste attend dans la feuille.
+          setTimeout(field.draw, 0); // après la remise en état du bouton par la feuille
+          await renderDetail(current.project.id, "photos").catch(() => null);
+          throw new Error(`${sent + queued} photo${sent + queued > 1 ? "s" : ""} ajoutée${sent + queued > 1 ? "s" : ""}, ${field.photos.length} restante${field.photos.length > 1 ? "s" : ""} : ${failure.message}`);
+        }
+        if (queued) {
           drawDetail("photos");
         } else {
-          toast("Photo ajoutée au chantier.");
+          toast(sent > 1 ? `${sent} photos ajoutées au chantier.` : "Photo ajoutée au chantier.");
           await renderDetail(current.project.id, "photos");
         }
         if (!location.hash.endsWith("/photos")) history.replaceState(null, "", `#chantier/${encodeURIComponent(current.project.id)}/photos`);
       },
     });
+  }
+
+  // ---------- Photo de couverture du chantier (la façade) ----------
+  // Une nouvelle photo (elle rejoint aussi la galerie) ou une photo de la galerie. Retirer la couverture
+  // n'efface aucune photo.
+  async function setCover(photoId) {
+    try {
+      const result = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/couverture`, { method: "POST", body: { photoId } });
+      Object.assign(current.project, result);
+      toast(photoId ? "Photo de couverture enregistrée." : "Couverture retirée (la photo reste dans la galerie).");
+      route({ keepScroll: true });
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  function coverSheet() {
+    const photo = photoField("Prendre la photo de la façade", { required: false });
+    const hasGallery = current.photos.length > 0;
+    let opened = null;
+    opened = sheet({
+      title: "Photo de couverture",
+      intro: "Elle illustre le chantier dans la liste, en tête de fiche et sur les cartes du bureau. Elle n'est pas montrée au client ni aux ST.",
+      body: [
+        photo.node,
+        hasGallery ? h("button", { type: "button", class: "tr-btn ghost wide", text: `Choisir dans la galerie (${current.photos.length})`, onclick: () => (opened?.close(), pickCover()) }) : null,
+        current.project.coverUrl ? h("button", { type: "button", class: "tr-link danger", text: "Retirer la couverture", onclick: () => (opened?.close(), setCover(null)) }) : null,
+      ],
+      submitLabel: "Enregistrer la photo",
+      onSubmit: async () => {
+        if (!photo.value) throw new Error(hasGallery ? "Prenez une photo ou choisissez-en une dans la galerie." : "Prenez une photo de la façade.");
+        const sent = await submit({
+          kind: "photo", label: "Photo de couverture",
+          url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/photos`,
+          body: { photo: photo.value, caption: "Façade", cover: true },
+          meta: { photo: photo.value.dataUrl, caption: "Façade" },
+        });
+        if (sent.queued) return drawDetail("avancement");
+        toast("Photo de couverture enregistrée.");
+        await route({ keepScroll: true });
+      },
+    });
+  }
+
+  // Galerie complète (photos internes comprises : la couverture n'est jamais montrée au client).
+  function pickCover() {
+    const close = () => (box.remove(), document.removeEventListener("keydown", onKey));
+    const onKey = (event) => event.key === "Escape" && close();
+    const box = h("div", { class: "tr-viewer tr-picker", role: "dialog", "aria-modal": "true", "aria-label": "Choisir la photo de couverture" }, [
+      h("div", { class: "tr-picker-bar" }, [h("strong", { text: "Photo de couverture" }), h("button", { type: "button", class: "tr-btn ghost", text: "Fermer", onclick: close })]),
+      h("div", { class: "tr-grid" }, current.photos.map((item) => h("button", {
+        type: "button", class: "tr-tile", style: { backgroundImage: `url("${item.url}")` }, "aria-label": [item.lotName, item.caption, dateFr(item.at, true)].filter(Boolean).join(" · ") || "Photo",
+        onclick: () => (close(), setCover(item.id)),
+      }))),
+    ]);
+    document.body.append(box);
+    document.addEventListener("keydown", onKey);
   }
 
   // ---------- Accès client / Accès sous-traitant (liens personnels) ----------
@@ -1420,14 +1550,22 @@
       ]),
       h("div", { class: "tr-card-meta" }, [h("span", { text: `${pendingFor("observation", (obs) => obs.meta.visit === `local-${item.id}`).length} observation(s) en attente d'envoi` })]),
     ])));
-    const showVisits = ({ visits }) => {
+    // Visites supprimées : repliées en bas de liste, restaurables d'un geste (rien n'est effacé).
+    const removedBlock = (removed) => (removed?.length ? h("details", { class: "tr-removed" }, [
+      h("summary", { text: `Visites supprimées (${removed.length})` }),
+      h("ul", { class: "tr-removed-list" }, removed.map((v) => h("li", {}, [
+        h("a", { href: `${visitsBase()}/${v.id}` }, [h("strong", { text: visitTitle(v) }), h("span", { text: `Supprimée le ${dateFr(v.removedAt, true)}${v.removedBy ? ` par ${v.removedBy}` : ""} · ${v.observations} observation${v.observations > 1 ? "s" : ""}` })]),
+        h("button", { type: "button", class: "tr-btn ghost", text: "Restaurer", onclick: () => restoreVisit(v) }),
+      ]))),
+    ]) : null);
+    const showVisits = ({ visits, removed }) => {
       if (waiting.length) visits = visits || [];
-      if (!visits.length && waiting.length) return fill(box, h("ol", { class: "tr-visit-list" }, waiting));
+      if (!visits.length && waiting.length) return fill(box, h("ol", { class: "tr-visit-list" }, waiting), removedBlock(removed));
       if (!visits.length) {
         return fill(box, h("div", { class: "tr-empty-block" }, [
           h("strong", { text: "Aucune visite pour l'instant" }),
           h("p", { text: d.canWrite ? "Touchez « Visite » pour relever vos observations lot par lot, photos annotées à l'appui. Le compte rendu PDF part ensuite au client et aux ST." : "Les comptes rendus de visite apparaîtront ici." }),
-        ]));
+        ]), removedBlock(removed));
       }
       fill(box, h("ol", { class: "tr-visit-list" }, visits.map((v) => h("li", {}, h("a", { class: "tr-card", href: `${visitsBase()}/${v.id}` }, [
         h("div", { class: "tr-card-top" }, [
@@ -1435,7 +1573,7 @@
           h("span", { class: `tr-chip ${v.status === "closed" ? "live" : ""}`, text: v.status === "closed" ? "PDF prêt" : "Brouillon" }),
         ]),
         h("div", { class: "tr-card-meta" }, [h("span", { text: `${v.observations} observation${v.observations > 1 ? "s" : ""}` }), v.summary ? h("span", { class: "tr-clip", text: v.summary }) : null]),
-      ]))), waiting));
+      ]))), waiting), removedBlock(removed));
     };
     api(`/api/terrain/chantiers/${encodeURIComponent(d.project.id)}/visites`).then(showVisits).catch((failure) => (
       waiting.length && failure instanceof NoNetwork ? showVisits({ visits: [] }) : fill(box, h("p", { class: "tr-empty", text: failure.message }))));
@@ -1484,7 +1622,8 @@
       id: obs.id, pending: obs.status === "error" ? `Refusée : ${obs.error}` : "En attente d'envoi", lotId: obs.meta.lotId, lotName: obs.meta.lotName, level: obs.body.level, observation: obs.body.observation, photoUrl: obs.meta.photo, at: obs.createdAt,
     }))];
     const draft = visit.status === "draft";
-    const editable = draft && canWrite;
+    const removed = Boolean(visit.removedAt);
+    const editable = draft && canWrite && !removed;
     document.title = `${visitTitle(visit)} · ${current.project.name}`;
     const save = async (patch) => {
       try {
@@ -1539,10 +1678,15 @@
             h("h1", { class: "tr-title small", text: visitTitle(visit) }),
             h("p", { class: "tr-hero-sub", text: draft ? `${items.length} observation${items.length > 1 ? "s" : ""}${visit.by ? ` · ${visit.by}` : ""}` : `Clôturée le ${dateFr(visit.closedAt, true)}${visit.closedBy ? ` par ${visit.closedBy}` : ""}` }),
           ]),
-          h("span", { class: `tr-chip ${draft ? "" : "live"}`, text: draft ? "Brouillon" : "PDF prêt" }),
+          h("span", { class: `tr-chip ${removed ? "removed" : draft ? "" : "live"}`, text: removed ? "Supprimée" : draft ? "Brouillon" : "PDF prêt" }),
         ]),
       ]),
-      !draft ? closedBlock() : null,
+      removed ? h("section", { class: "tr-notice tr-visit-removed" }, [
+        h("strong", { text: "Visite supprimée" }),
+        h("p", { text: `Supprimée le ${dateFr(visit.removedAt, true)}${visit.removedBy ? ` par ${visit.removedBy}` : ""}. Rien n'a été effacé : elle n'apparaît simplement plus dans la liste, sur les plans ni dans l'espace client.` }),
+        canWrite ? h("button", { type: "button", class: "tr-btn primary", text: "Restaurer la visite", onclick: () => restoreVisit(visit) }) : null,
+      ]) : null,
+      !draft && !removed ? closedBlock() : null,
       editable ? h("section", { class: "tr-visit-form" }, [
         h("label", { class: "tr-field" }, [h("span", { text: "Date de la visite" }), date]),
         h("label", { class: "tr-field" }, [h("span", { text: "Présents" }), attendees]),
@@ -1561,8 +1705,36 @@
         h("button", { type: "button", class: "tr-btn primary wide", text: "Clôturer et créer le PDF", onclick: closeSheet }),
         h("p", { class: "tr-field-hint", text: "Le compte rendu est alors figé : plus d'ajout ni de modification." }),
       ]) : null,
+      canWrite && !removed && !visit.local ? h("div", { class: "tr-visit-delete" }, [
+        h("button", { type: "button", class: "tr-link danger", text: "Supprimer cette visite", onclick: () => removeVisit(visit) }),
+      ]) : null,
       editable ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une observation", onclick: observationSheet }, [h("span", { "aria-hidden": "true", text: "+" }), "Observation"]) : null,
     );
+  }
+
+  async function removeVisit(visit) {
+    const closed = visit.status === "closed";
+    const message = closed
+      ? `Supprimer la ${visitTitle(visit).toLowerCase()} ? Son compte rendu ne sera plus visible dans l'espace client. Rien n'est effacé : vous pourrez la restaurer depuis la liste des visites.`
+      : `Supprimer la ${visitTitle(visit).toLowerCase()} ? Rien n'est effacé : vous pourrez la restaurer depuis la liste des visites.`;
+    if (!window.confirm(message)) return;
+    try {
+      await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites/${visit.id}/supprimer`, { method: "POST", body: {} });
+      toast("Visite supprimée. Elle reste restaurable en bas de la liste.");
+      location.hash = visitsBase();
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+  }
+
+  async function restoreVisit(visit) {
+    try {
+      await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/visites/${visit.id}/restaurer`, { method: "POST", body: {} });
+      toast("Visite restaurée.");
+      route({ keepScroll: true }); // reste sur la page affichée (liste ou visite)
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
   }
 
   function closedBlock() {
@@ -1864,6 +2036,9 @@
         h("span", { text: [photo.room || null, photo.lotName && photo.caption ? photo.lotName : null, photo.by, dateFr(photo.at, true), photo.internal ? "interne" : null].filter(Boolean).join(" · ") }),
         photo.note ? h("span", { text: photo.note }) : null,
         photo.id && current?.project ? h("button", { type: "button", class: "tr-btn primary tr-viewer-action", text: "Commenter dans le fil", onclick: () => (close(), commentPhoto(photo)) }) : null,
+        photo.id && current?.project && current.canWrite && current.project.coverPhotoId !== photo.id
+          ? h("button", { type: "button", class: "tr-btn ghost tr-viewer-action", text: "Mettre en couverture du chantier", onclick: () => (close(), setCover(photo.id)) })
+          : null,
       ]),
     ]);
     document.body.append(box);

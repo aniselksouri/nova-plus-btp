@@ -1390,7 +1390,46 @@ function renderRecommendations() {
   });
 }
 
+// Photos de couverture des chantiers (choisies sur le terrain) : lues au plus une fois par minute.
+const projectCovers = { at: 0, map: {}, pending: false };
+
+function loadProjectCovers() {
+  if (!SERVER_STORAGE_ENABLED || projectCovers.pending || Date.now() - projectCovers.at < 60000) return;
+  projectCovers.pending = true;
+  fetch("/api/terrain/couvertures", { credentials: "same-origin", cache: "no-store" })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null)
+    .then((data) => {
+      const next = data?.covers && typeof data.covers === "object" ? data.covers : {};
+      const changed = JSON.stringify(next) !== JSON.stringify(projectCovers.map);
+      Object.assign(projectCovers, { at: Date.now(), map: next, pending: false });
+      if (changed) applyProjectCovers();
+    });
+}
+
+const safeCoverUrl = (projectId) => (/^\/uploads\/[^"'()\s]+$/.test(String(projectCovers.map[projectId] || "")) ? projectCovers.map[projectId] : "");
+
+// Pose les couvertures sur les cartes déjà affichées, sans redessiner la page (aucune saisie en cours n'est touchée).
+function applyProjectCovers() {
+  elements.projectsGrid.querySelectorAll("[data-select-project]").forEach((button) => {
+    const card = button.closest(".project-card");
+    const url = safeCoverUrl(button.dataset.selectProject);
+    if (!card) return;
+    let cover = card.querySelector(".project-card-cover");
+    card.classList.toggle("has-cover", Boolean(url));
+    if (!url) return cover?.remove();
+    if (!cover) {
+      cover = document.createElement("span");
+      cover.className = "project-card-cover";
+      cover.setAttribute("aria-hidden", "true");
+      card.prepend(cover);
+    }
+    cover.style.backgroundImage = `url('${url}')`;
+  });
+}
+
 function renderProjects() {
+  loadProjectCovers();
   elements.projectsGrid.innerHTML = "";
   const filteredProjects = state.projects.filter((project) => includesSearch(project.name, project.client, project.address, project.status, project.archived ? "archive archivé" : "actif"));
   const activeProjects = filteredProjects.filter((project) => !project.archived);
@@ -1438,8 +1477,10 @@ function renderProjectCard(project) {
     const status = hasCost ? statusFromMargin(margin) : "neutral";
     const progress = projectProgress(project);
     const progressInfo = progressState(progress);
+    const cover = safeCoverUrl(project.id);
     return `
-      <article class="data-card project-card ${project.id === state.activeProjectId ? "selected" : ""} ${project.archived ? "is-archived" : ""}">
+      <article class="data-card project-card ${project.id === state.activeProjectId ? "selected" : ""} ${project.archived ? "is-archived" : ""} ${cover ? "has-cover" : ""}">
+      ${cover ? `<span class="project-card-cover" style="background-image: url('${cover}')" aria-hidden="true"></span>` : ""}
       <div class="card-topline">
         <span class="badge ${project.archived ? "neutral" : status}">${project.archived ? "Archivé" : statusLabel(status)}</span>
         <span>${project.archived ? `Archivé le ${formatShortDate(project.archivedAt?.slice(0, 10))}` : project.status}</span>

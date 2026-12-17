@@ -3498,3 +3498,7 @@ td select:disabled {
 .joinery-rule.blocked strong { color: #5c1a11; }
 .joinery-rule.ok { border-color: #c8e6d2; background: #effaf2; color: #1f5a33; }
 .joinery-rule.ok strong { color: #134024; }
+
+/* Photo de couverture du chantier (choisie sur le terrain, retours HSM du 17/12). */
+.project-card.has-cover { padding-top: 0; overflow: hidden; }
+.project-card-cover { display: block; height: 120px; margin: 0 -18px 14px; background: #e6e8ee center / cover no-repeat; }

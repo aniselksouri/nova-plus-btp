@@ -586,3 +586,34 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tr-plan-page { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .tr-obs-room { margin: 0; color: var(--tr-accent); font-size: 12px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; }
 .tr-plan-pager .tr-btn, .tr-plan-preview-tools > .tr-btn, .tr-plan-viewer-foot > .tr-btn, .tr-plan-viewer-bar .tr-btn { min-height: 42px; }
+
+/* Retours HSM du 17/12 : plusieurs photos d'un coup, visites supprimées, photo de couverture. */
+.tr-multi { display: grid; gap: 10px; }
+.tr-multi-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tr-multi-actions .tr-btn { flex: 1 1 150px; min-height: 48px; font-size: 15px; }
+.tr-multi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.tr-multi-grid:empty { display: none; }
+.tr-multi-tile { position: relative; aspect-ratio: 1; border-radius: 10px; background: #dfe1e8 center / cover no-repeat; }
+.tr-multi-remove { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border: 0; border-radius: 50%; background: rgba(16, 17, 22, 0.72); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+.tr-multi-status { margin: 0; }
+.tr-removed { margin-top: 18px; border-top: 1px solid var(--tr-line); padding-top: 12px; }
+.tr-removed summary { color: var(--tr-muted); font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.tr-removed-list { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.tr-removed-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px dashed var(--tr-line); border-radius: 14px; }
+.tr-removed-list a { flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.tr-removed-list a strong { display: block; font-size: 14.5px; }
+.tr-removed-list a span { display: block; margin-top: 2px; color: var(--tr-muted); font-size: 12.5px; }
+.tr-removed-list .tr-btn { min-height: 40px; padding: 0 12px; font-size: 13.5px; }
+.tr-chip.removed { background: #eff0f4; color: var(--tr-muted); }
+.tr-visit-removed { margin-top: 14px; padding-right: 16px; }
+.tr-visit-removed .tr-btn { margin-top: 12px; min-height: 46px; }
+.tr-visit-delete { margin-top: 22px; text-align: center; }
+.tr-link.danger { color: #c0392b; }
+.tr-card.has-cover { padding-top: 0; overflow: hidden; }
+.tr-card-cover { display: block; height: 112px; margin: 0 -16px 14px; background: #dfe1e8 center / cover no-repeat; }
+.tr-cover { position: relative; display: block; width: 100%; height: 150px; margin: 6px 0 14px; padding: 0; border: 0; border-radius: 20px; background: #dfe1e8 center / cover no-repeat; cursor: pointer; }
+.tr-cover-edit { position: absolute; right: 10px; bottom: 10px; padding: 6px 12px; border-radius: 999px; background: rgba(16, 17, 22, 0.72); color: #fff; font-size: 12.5px; font-weight: 700; }
+@media (min-width: 720px) {
+  .tr-cover { height: 220px; }
+  .tr-multi-grid { grid-template-columns: repeat(6, 1fr); }
+}
