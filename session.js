@@ -5,6 +5,7 @@
 
 window.NovaSession = (() => {
   let currentUser = null;
+  let grants = [];
 
   function initials(name) {
     return String(name || "?")
@@ -27,6 +28,7 @@ window.NovaSession = (() => {
       const me = await response.json();
       if (!me.user || me.mfaPending || me.mustChangePassword) return toLogin();
       currentUser = me.user;
+      grants = Array.isArray(me.grants) ? me.grants : [];
       render();
       await loadCompany();
       return currentUser;
@@ -113,6 +115,11 @@ window.NovaSession = (() => {
     toLogin,
     get user() {
       return currentUser;
+    },
+    // Droits envoyés par le serveur (lib/permissions.js) : l'interface masque ce qui n'est pas permis,
+    // le serveur reste seul juge.
+    can(action) {
+      return grants.includes(action);
     },
   };
 })();
