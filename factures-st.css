@@ -1,0 +1,138 @@
+/* Devis et factures des sous-traitants. S'appuie sur terrain.css (couleurs, cartes, feuilles de saisie). */
+
+.fs-app { max-width: 1180px; }
+.fs-hero .tr-hero-sub { max-width: 560px; }
+.fs-h2 { margin: 26px 0 12px; font-size: 13px; font-weight: 780; letter-spacing: 0.06em; text-transform: uppercase; color: var(--tr-muted); }
+.fs-muted { color: var(--tr-muted); font-size: 13px; }
+.fs-muted.block { display: block; margin-top: 2px; font-size: 12px; }
+
+/* Chiffres */
+.fs-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 18px; }
+.fs-figure { display: grid; align-content: start; gap: 4px; padding: 14px 16px; border: 1px solid var(--tr-line); border-radius: 18px; background: var(--tr-card); }
+.fs-figure span { color: var(--tr-muted); font-size: 12.5px; font-weight: 700; }
+.fs-figure strong { font-size: 26px; font-weight: 820; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.fs-figure small { color: var(--tr-muted); font-size: 12px; font-weight: 600; }
+.fs-figure.wait { border-color: #f0c56b; background: #fff8e8; }
+.fs-figure.wait strong { color: #8a5a00; }
+.fs-figure.late { border-color: #f2b8c0; background: #fdf1f3; }
+.fs-figure.late small { color: #8f1526; }
+
+/* Statuts */
+.fs-status { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; background: #eef0f4; color: #4a4f5c; font-size: 12px; font-weight: 760; white-space: nowrap; }
+.fs-status.wait { background: #fff1d1; color: #7a4f00; }
+.fs-status.go { background: var(--tr-accent-soft); color: var(--tr-accent); }
+.fs-status.done { background: var(--tr-green-soft); color: var(--tr-green); }
+.fs-status.off { background: #f1f1f4; color: #8b8f9a; }
+.fs-status.late { background: #fdecee; color: #8f1526; }
+
+/* Boutons d'action compacts */
+.fs-act { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 12px; border: 1px solid var(--tr-line); border-radius: 11px; background: var(--tr-card); color: var(--tr-ink); font-size: 13px; font-weight: 720; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.fs-act:hover { border-color: #c9cbd6; }
+.fs-act.primary { border-color: var(--tr-accent); background: var(--tr-accent); color: #fff; }
+.fs-act.quiet { border-color: transparent; background: transparent; color: var(--tr-accent); padding: 0 8px; }
+.fs-act.quiet:hover { background: var(--tr-accent-soft); }
+.fs-act.danger { color: #b42335; }
+.fs-act.danger:hover { background: #fdecee; }
+.fs-act:disabled { opacity: 0.55; cursor: default; }
+
+/* File « à traiter » */
+.fs-clear { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--tr-green-soft); color: var(--tr-green); font-size: 13.5px; font-weight: 650; }
+.fs-rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.fs-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px 16px; padding: 12px 14px; border: 1px solid var(--tr-line); border-radius: 16px; background: var(--tr-card); }
+.fs-row-main strong { display: block; font-size: 15px; font-weight: 760; }
+.fs-row-main span { display: block; margin-top: 2px; color: var(--tr-muted); font-size: 12.5px; }
+.fs-row-main a { color: var(--tr-accent); font-weight: 700; text-decoration: none; }
+.fs-row-amount { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.fs-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+
+/* Chantiers */
+.fs-search { max-width: 420px; }
+.fs-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.fs-card-figures { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 12px; color: var(--tr-muted); font-size: 12.5px; font-weight: 600; }
+.fs-card-figures b { color: var(--tr-ink); font-weight: 780; font-variant-numeric: tabular-nums; }
+.fs-card-figures .due b { color: #8a5a00; }
+.fs-card-empty { margin: 12px 0 0; color: var(--tr-muted); font-size: 12.5px; }
+
+/* Fiche chantier */
+.fs-head { padding: 0 4px 14px; }
+.fs-head .tr-eyebrow { margin-top: 6px; }
+.fs-tabs { margin: 0 0 4px; padding: 0; border-radius: 0; }
+.fs-tabs a { flex: 0 1 auto; padding: 0 18px; }
+.fs-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 14px; }
+
+.fs-st { margin-bottom: 16px; padding: 16px; border: 1px solid var(--tr-line); border-radius: var(--tr-radius); background: var(--tr-card); }
+.fs-st-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 24px; }
+.fs-st-head h2 { margin: 0; font-size: 21px; font-weight: 820; line-height: 0.95; letter-spacing: -0.03em; }
+.fs-st-head p { margin: 6px 0 0; color: var(--tr-muted); font-size: 12.5px; }
+.fs-st-figures { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; }
+.fs-st-figures dt { color: var(--tr-muted); font-size: 11.5px; font-weight: 700; }
+.fs-st-figures dd { margin: 0; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.fs-st-figures dd.over { color: #b42335; }
+.fs-st-figures dd.due { color: #8a5a00; }
+.fs-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; padding: 12px 14px; border: 1px dashed #cfd2dc; border-radius: 14px; color: var(--tr-muted); font-size: 13.5px; }
+
+.fs-quote { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--tr-line); }
+.fs-quote-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 20px; }
+.fs-quote-names strong { display: block; font-size: 15.5px; font-weight: 760; }
+.fs-quote-names span { display: block; margin-top: 3px; color: var(--tr-muted); font-size: 12.5px; }
+.fs-quote-amount { text-align: right; }
+.fs-quote-amount strong { display: block; font-size: 22px; font-weight: 820; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.fs-quote-amount span { font-size: 12px; font-weight: 700; }
+.fs-quote-amount .over { color: #b42335; }
+.fs-quote-amount .ok { color: var(--tr-green); }
+.fs-quote-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+.fs-quote-foot .fs-act.quiet:first-child { padding-left: 0; }
+
+/* Tableaux */
+.fs-table-wrap { margin-top: 10px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.fs-table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.fs-table th { padding: 8px 10px; border-bottom: 1px solid var(--tr-line); color: var(--tr-muted); font-size: 11.5px; font-weight: 760; letter-spacing: 0.03em; text-align: left; text-transform: uppercase; white-space: nowrap; }
+.fs-table td { padding: 9px 10px; border-bottom: 1px solid #eff0f4; vertical-align: middle; }
+.fs-table tfoot th, .fs-table tfoot td { border-bottom: 0; color: var(--tr-ink); font-size: 13px; font-weight: 780; text-transform: none; letter-spacing: 0; }
+.fs-steps tr.paid td { color: var(--tr-muted); }
+.fs-steps td:last-child, .fs-steps tfoot td:last-child { text-align: right; white-space: nowrap; }
+.fs-invoices { background: var(--tr-card); border: 1px solid var(--tr-line); border-radius: 16px; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+.fs-invoices tr.late td { background: #fffafa; }
+.fs-invoices td.num { text-align: right; white-space: nowrap; }
+.fs-invoices td.over { color: #b42335; font-weight: 760; }
+.fs-invoices a { color: var(--tr-accent); font-weight: 700; text-decoration: none; }
+.fs-cell-actions { white-space: nowrap; text-align: right; }
+.fs-cell-actions .fs-act + .fs-act { margin-left: 4px; }
+
+.fs-removed { margin-top: 14px; color: var(--tr-muted); font-size: 13px; }
+.fs-removed summary { cursor: pointer; font-weight: 700; }
+.fs-removed ul { margin: 8px 0 0; padding-left: 18px; }
+
+/* Feuilles de saisie */
+.fs-sheet.wide { max-width: 640px; }
+.fs-lots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--tr-line); border-radius: 13px; }
+.fs-lots legend, .fs-lots > p { grid-column: 1 / -1; }
+.fs-lots legend { padding: 0 4px; color: #3c404b; font-size: 13px; font-weight: 700; }
+.fs-lot { min-height: 38px; margin-top: 0; }
+.fs-preview { margin: 8px 0 0; color: var(--tr-muted); font-size: 12.5px; font-weight: 600; }
+.fs-preview.over { color: #b42335; }
+.fs-pills { display: flex; gap: 8px; margin-top: 6px; }
+.fs-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 14px; border: 1px solid var(--tr-line); border-radius: 999px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.fs-pill:has(input:checked) { border-color: var(--tr-accent); background: var(--tr-accent-soft); color: var(--tr-accent); }
+.fs-pill input { accent-color: var(--tr-accent); }
+
+@media (max-width: 860px) {
+  .fs-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fs-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .fs-row-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  /* Factures en cartes sur téléphone */
+  .fs-invoices, .fs-invoices tbody, .fs-invoices tr, .fs-invoices td { display: block; }
+  .fs-invoices { border: 0; background: none; }
+  .fs-invoices thead { display: none; }
+  .fs-invoices tr { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--tr-line); border-radius: 16px; background: var(--tr-card); }
+  .fs-invoices td { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border: 0; text-align: right; }
+  .fs-invoices td::before { content: attr(data-label); color: var(--tr-muted); font-size: 12px; font-weight: 700; text-align: left; }
+  .fs-invoices td.fs-cell-actions { justify-content: flex-start; padding-top: 8px; }
+  .fs-invoices td.fs-cell-actions::before { content: none; }
+  .fs-quote-amount { text-align: left; }
+}
+@media (max-width: 520px) {
+  .fs-lots { grid-template-columns: minmax(0, 1fr); }
+  .fs-figure strong { font-size: 21px; }
+  .fs-card-figures { grid-template-columns: 1fr; }
+}

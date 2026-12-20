@@ -93,6 +93,7 @@
       title: "Sous-traitants",
       items: [
         { label: "Sous-traitants", icon: "team", page: "/devis.html", hash: ["#sous-traitants", "#st/", "#grille/"], grants: ["st.read"] },
+        { label: "Devis et factures ST", icon: "invoice", page: "/factures-st.html", hash: [""], grants: ["st_billing.read"], badge: { url: "/api/factures-st/a-valider", key: "count", grant: "st_billing.approve", title: "facture(s) de sous-traitant à valider" } },
         { label: "Conformité ST", icon: "shield", page: "/devis.html", hash: ["#conformite"], grants: ["st.read"], badge: { url: "/api/compliance/st", key: "alerts", grant: "st.read", title: "sous-traitant(s) avec des documents à mettre à jour" } },
       ],
     },
