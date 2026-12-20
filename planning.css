@@ -66,3 +66,17 @@
 @media (prefers-reduced-motion: reduce) {
   .pl-bar { transition: none; }
 }
+
+/* Retours HSM du 17/12 (Otar) : dates modifiables depuis cette page. */
+button.pl-bar { width: auto; height: auto; border: 0; font: inherit; text-align: left; cursor: pointer; }
+button.pl-bar:focus-visible { outline: 3px solid #1d1d2b; outline-offset: 2px; }
+.pl-notice { margin-bottom: 14px; }
+.pl-todo-project { padding: 12px 14px; border: 1px dashed #c9cbd6; border-radius: 16px; background: var(--tr-card); }
+.pl-todo .pl-todo-name { display: inline; padding: 0; border: 0; background: none; color: var(--tr-ink); }
+.pl-todo-lots { display: grid; gap: 6px; margin-top: 8px; }
+.pl-todo-lot { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 10px; width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--tr-line); border-radius: 12px; background: #fafafd; font: inherit; text-align: left; cursor: pointer; }
+.pl-todo-lot:hover { border-color: var(--tr-accent); }
+.pl-todo .pl-todo-lot strong { grid-column: 1; font-size: 14px; }
+.pl-todo .pl-todo-lot span { grid-column: 1; margin-top: 0; }
+.pl-todo-lot em { grid-column: 2; grid-row: 1 / span 2; color: var(--tr-accent); font-size: 13px; font-style: normal; font-weight: 760; white-space: nowrap; }
+.pl-sheet-link { display: inline-block; margin-top: 14px; color: var(--tr-accent); font-size: 14px; font-weight: 700; }
