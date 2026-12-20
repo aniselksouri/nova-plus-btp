@@ -483,7 +483,7 @@
       d.canWrite && tab === "visites" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Commencer une visite", onclick: newVisit }, [h("span", { "aria-hidden": "true", text: "+" }), "Visite"]) : null,
       d.canWrite && tab === "plans" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter un plan", onclick: planSheet }, [h("span", { "aria-hidden": "true", text: "+" }), "Plan"]) : null,
       d.canWrite && tab === "documents" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Faire signer un document", onclick: () => (sigData ? signSheet() : toast("Chargement des documents…")) }, [h("span", { "aria-hidden": "true", text: "+" }), "Faire signer"]) : null,
-      d.canWrite && !["planning", "visites", "messages", "reception", "documents", "plans"].includes(tab) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
+      d.canWrite && !["planning", "visites", "messages", "reception", "documents", "plans"].includes(tab) && !(tab === "photos" && pick.on) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
     );
     // Onglet actif toujours visible sur téléphone (la barre défile à l'horizontale).
     const nav = root.querySelector(".tr-tabs");
@@ -542,6 +542,16 @@
     return photosGrid(d);
   }
 
+  // Dossiers photos (retours de Hans du 18/12) : un dossier par jour, nommable (« Démolition »…), et
+  // téléchargement groupé en ZIP (un dossier entier, ou les photos cochées en mode « Sélectionner »).
+  const MAX_ZIP = 300;
+  const pick = { on: false, ids: new Set(), projectId: null };
+  const parisDay = (value) => new Date(value).toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+  const capital = (value) => value.charAt(0).toUpperCase() + value.slice(1);
+  const dayTitle = (day) => capital(new Date(`${day}T12:00:00Z`).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: new Date().getFullYear() === Number(day.slice(0, 4)) ? undefined : "numeric" }));
+  const plural = (n, one, many = `${one}s`) => `${n}\u00a0${n > 1 ? many : one}`;
+  const dayShort = (day) => capital(new Date(`${day}T12:00:00Z`).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })).replace(/ /g, "\u00a0");
+
   function photosGrid(d) {
     if (!d.photos.length) {
       return h("div", { class: "tr-empty-block" }, [
@@ -549,22 +559,129 @@
         h("p", { text: d.canWrite ? "Touchez « Photo » pour commencer le reportage. Chaque mise à jour d'avancement ajoute aussi sa photo ici." : "Les photos prises sur le chantier apparaîtront ici." }),
       ]);
     }
+    if (pick.projectId !== d.project.id) Object.assign(pick, { on: false, ids: new Set(), projectId: d.project.id });
     const groups = new Map();
     for (const photo of d.photos) {
-      const key = dayKey(photo.at);
+      const key = photo.day || parisDay(photo.at);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(photo);
     }
-    return [...groups].map(([day, photos]) => h("section", { class: "tr-day" }, [
-      h("h2", { text: day }),
-      h("div", { class: "tr-grid" }, photos.map((photo) => h("button", {
+    const toggles = [];
+    const count = h("span", { class: "tr-select-count", "aria-live": "polite" });
+    const download = h("button", { type: "button", class: "tr-btn primary", text: "Télécharger", onclick: () => downloadZip({ ids: [...pick.ids] }) });
+    const refresh = () => {
+      const n = pick.ids.size;
+      count.textContent = n ? `${plural(n, "photo sélectionnée", "photos sélectionnées")}` : "Touchez les photos à télécharger";
+      download.disabled = !n;
+      download.textContent = n > 1 ? `Télécharger (${n})` : "Télécharger";
+      toggles.forEach((update) => update());
+    };
+    const tile = (photo) => {
+      const node = h("button", {
         type: "button",
         class: "tr-tile",
         style: { backgroundImage: `url("${photo.url}")` },
         "aria-label": `${photo.lotName || "Photo"} · ${photo.caption || ""}`,
-        onclick: () => viewer(photo),
-      }, [photo.kind === "progress" ? h("span", { class: "tr-tile-tag", text: "Avancement" }) : null, photo.internal ? h("span", { class: "tr-tile-tag internal", text: "Interne" }) : null]))),
-    ]));
+        onclick: () => {
+          if (!pick.on) return viewer(photo);
+          if (pick.ids.has(photo.id)) pick.ids.delete(photo.id);
+          else if (pick.ids.size >= MAX_ZIP) return toast(`${MAX_ZIP} photos au maximum par téléchargement.`, "warn");
+          else pick.ids.add(photo.id);
+          refresh();
+        },
+      }, [
+        photo.kind === "progress" ? h("span", { class: "tr-tile-tag", text: "Avancement" }) : null,
+        photo.internal ? h("span", { class: "tr-tile-tag internal", text: "Interne" }) : null,
+        pick.on ? h("span", { class: "tr-tile-check", "aria-hidden": "true" }) : null,
+      ]);
+      if (pick.on) toggles.push(() => {
+        node.classList.toggle("selected", pick.ids.has(photo.id));
+        node.setAttribute("aria-pressed", String(pick.ids.has(photo.id)));
+      });
+      return node;
+    };
+    const sections = [...groups].map(([day, photos]) => {
+      const name = d.folders?.[day] || "";
+      let actions;
+      if (pick.on) {
+        const all = h("button", {
+          type: "button", class: "tr-pill",
+          onclick: () => {
+            const every = photos.every((photo) => pick.ids.has(photo.id));
+            for (const photo of photos) every ? pick.ids.delete(photo.id) : pick.ids.add(photo.id);
+            if (pick.ids.size > MAX_ZIP) {
+              for (const photo of photos) pick.ids.delete(photo.id);
+              toast(`${MAX_ZIP} photos au maximum par téléchargement.`, "warn");
+            }
+            refresh();
+          },
+        });
+        toggles.push(() => (all.textContent = photos.every((photo) => pick.ids.has(photo.id)) ? "Tout décocher" : "Tout cocher"));
+        actions = all;
+      } else {
+        actions = h("div", { class: "tr-folder-actions" }, [
+          d.canWrite ? h("button", { type: "button", class: "tr-pill", text: name ? "Renommer" : "Nommer", onclick: () => folderSheet(day, name, photos.length) }) : null,
+          h("button", { type: "button", class: "tr-pill", "aria-label": `Télécharger le dossier ${name || dayTitle(day)} (${plural(photos.length, "photo")})`, onclick: () => downloadZip({ jour: day }) }, [h("span", { "aria-hidden": "true", text: "↓" }), "ZIP"]),
+        ]);
+      }
+      return h("section", { class: "tr-day tr-folder" }, [
+        h("div", { class: "tr-folder-head" }, [
+          h("span", { class: "tr-folder-icon", "aria-hidden": "true" }),
+          h("div", { class: "tr-folder-names" }, [
+            h("h2", { text: name || dayTitle(day) }),
+            h("span", { text: [name ? dayShort(day) : null, plural(photos.length, "photo")].filter(Boolean).join(" · ") }),
+          ]),
+          actions,
+        ]),
+        h("div", { class: "tr-grid" }, photos.map(tile)),
+      ]);
+    });
+    const bar = h("div", { class: "tr-photo-bar" }, [
+      h("span", { text: `${plural(groups.size, "dossier")} · ${plural(d.photos.length, "photo")}` }),
+      h("button", {
+        type: "button", class: `tr-pill${pick.on ? " on" : ""}`, text: pick.on ? "Annuler" : "Sélectionner",
+        onclick: () => {
+          Object.assign(pick, { on: !pick.on, ids: new Set() });
+          drawDetail("photos");
+        },
+      }),
+    ]);
+    refresh();
+    return [bar, ...sections, pick.on ? h("div", { class: "tr-select-bar" }, [count, download]) : null];
+  }
+
+  // Le téléchargement passe par le navigateur (fichier enregistré dans Téléchargements / Fichiers),
+  // jamais par le service worker : la photo n'est pas copiée une fois de plus sur le téléphone.
+  function downloadZip({ ids, jour }) {
+    if (!navigator.onLine) return toast("Le téléchargement demande du réseau.", "warn");
+    if (ids && !ids.length) return toast("Touchez d'abord les photos à télécharger.", "warn");
+    if (ids && ids.length > MAX_ZIP) return toast(`${MAX_ZIP} photos au maximum par téléchargement.`, "warn");
+    const query = jour ? `jour=${encodeURIComponent(jour)}` : `ids=${ids.join(",")}`;
+    const link = h("a", { href: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/photos.zip?${query}`, download: "" });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    toast("Préparation du fichier ZIP : le téléchargement démarre.");
+  }
+
+  function folderSheet(day, name, total) {
+    const input = h("input", { type: "text", maxlength: 60, value: name, placeholder: "Démolition, réseaux posés, avant travaux…", autocomplete: "off" });
+    sheet({
+      title: name ? "Renommer le dossier" : "Nommer le dossier",
+      intro: `${dayTitle(day)} · ${plural(total, "photo")}. Le nom s'affiche dans la galerie et dans les fichiers ZIP ; sans nom, le dossier garde sa date.`,
+      body: [h("label", { class: "tr-field" }, [h("span", { text: "Nom du dossier" }), input])],
+      submitLabel: "Enregistrer",
+      onSubmit: async () => {
+        const saved = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/photos/dossiers/${day}`, { method: "PUT", body: { name: input.value } });
+        const folders = { ...(current.folders || {}) };
+        if (saved.name) folders[day] = saved.name;
+        else delete folders[day];
+        current.folders = folders;
+        drawDetail("photos");
+        toast(saved.name ? `Dossier « ${saved.name} » enregistré.` : "Nom retiré : le dossier garde sa date.");
+      },
+    });
+    setTimeout(() => input.focus(), 250);
   }
 
   // ---------- Documents et « Faire signer » (Prod 2) ----------
@@ -1077,6 +1194,9 @@
     const roomList = [...new Set(current.photos.map((item) => item.room).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
     const room = h("input", { type: "text", maxlength: 80, list: "tr-photo-rooms", placeholder: "Facultatif : cuisine, salle de bain…" });
     const internal = h("input", { type: "checkbox" });
+    // Nom du dossier du jour : déjà rempli s'il existe, il ne s'efface jamais en le laissant vide.
+    const today = parisDay(new Date());
+    const folder = h("input", { type: "text", maxlength: 60, value: current.folders?.[today] || "", placeholder: "Facultatif : démolition, réseaux posés…" });
     sheet({
       title: "Ajouter des photos",
       intro: `${current.project.name} · lot, pièce et légende s'appliquent à toutes les photos choisies.`,
@@ -1085,6 +1205,7 @@
         h("label", { class: "tr-field" }, [h("span", { text: "Lot" }), lot]),
         h("label", { class: "tr-field" }, [h("span", { text: "Pièce" }), room, h("datalist", { id: "tr-photo-rooms" }, roomList.map((value) => h("option", { value })))]),
         h("label", { class: "tr-field" }, [h("span", { text: "Légende" }), caption]),
+        h("label", { class: "tr-field" }, [h("span", { text: "Dossier du jour" }), folder, h("small", { class: "tr-field-hint", text: "Toutes les photos du jour sont rangées dans le même dossier daté." })]),
         h("label", { class: "tr-check" }, [internal, h("span", { text: "Photos internes (jamais montrées au client)" })]),
       ],
       submitLabel: "Ajouter la photo",
@@ -1100,7 +1221,7 @@
             const result = await submit({
               kind: "photo", label: `Photo${lotName ? ` · ${lotName}` : ""}${caption.value ? ` · ${caption.value}` : ""}${total > 1 ? ` (${sent + queued + 1}/${total})` : ""}`,
               url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/photos`,
-              body: { photo, lotId: lot.value || null, caption: caption.value, internal: internal.checked, room: room.value.trim() || undefined },
+              body: { photo, lotId: lot.value || null, caption: caption.value, internal: internal.checked, room: room.value.trim() || undefined, folder: folder.value.trim() || undefined },
               meta: { photo: photo.dataUrl, caption: caption.value, internal: internal.checked },
             });
             field.photos.shift();

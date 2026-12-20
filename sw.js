@@ -8,6 +8,7 @@
 // - Lectures du terrain (/api/terrain/chantiers…, /api/auth/me) : dernière réponse gardée, datée (X-Nova-Cached-At).
 // - Photos (/uploads/…, images seulement) : gardées à mesure qu'elles s'affichent, 400 au plus.
 // Rien d'autre : devis, montants, CRM et administration ne sont jamais gardés sur le téléphone.
+// Les archives ZIP de photos (…/photos.zip) passent toujours par le réseau.
 // Les saisies faites sans réseau sont gardées par l'écran terrain lui-même (file d'attente), pas ici.
 // À la déconnexion, l'écran efface ces copies (message « nova-clear »).
 
@@ -94,6 +95,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(networkFirst(request, SHELL));
     return;
   }
+  // Archive ZIP des photos : toujours le réseau, jamais gardée sur le téléphone.
+  if (url.pathname.endsWith("/photos.zip")) return;
   if (url.pathname.startsWith("/api/terrain/chantiers") || url.pathname === "/api/auth/me") {
     event.respondWith(networkFirst(request, DATA, { stamp: true }));
     return;
