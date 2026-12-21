@@ -80,3 +80,17 @@ button.pl-bar:focus-visible { outline: 3px solid #1d1d2b; outline-offset: 2px; }
 .pl-todo .pl-todo-lot span { grid-column: 1; margin-top: 0; }
 .pl-todo-lot em { grid-column: 2; grid-row: 1 / span 2; color: var(--tr-accent); font-size: 13px; font-style: normal; font-weight: 760; white-space: nowrap; }
 .pl-sheet-link { display: inline-block; margin-top: 14px; color: var(--tr-accent); font-size: 14px; font-weight: 700; }
+
+/* Glisser-déposer des barres (ordinateur et tablette) */
+button.pl-bar[data-draggable] { cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.pl-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 12px; cursor: ew-resize; }
+.pl-grip::after { content: ""; position: absolute; top: 30%; bottom: 30%; right: 4px; width: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.55); opacity: 0; transition: opacity 120ms ease; }
+button.pl-bar:hover .pl-grip::after, button.pl-bar.resize .pl-grip::after { opacity: 1; }
+button.pl-bar.dragging { z-index: 6; overflow: visible; cursor: grabbing; transition: none; box-shadow: 0 10px 24px rgba(16, 17, 22, 0.28); }
+button.pl-bar.dragging.resize { cursor: ew-resize; }
+.pl-drag-label { position: absolute; left: 0; bottom: calc(100% + 6px); padding: 4px 8px; border-radius: 8px; background: #1d1d2b; color: #fff; font-size: 11.5px; font-style: normal; font-weight: 700; white-space: nowrap; pointer-events: none; }
+.pl-gesture { margin: 0 0 12px; padding: 9px 12px; border-radius: 10px; background: #efedfd; color: #3e36b0; font-size: 13.5px; font-weight: 650; }
+@media (max-width: 700px) {
+  button.pl-bar[data-draggable] { cursor: pointer; touch-action: auto; }
+  .pl-grip { display: none; }
+}
