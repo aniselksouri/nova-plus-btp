@@ -430,7 +430,7 @@
       }
     };
     month.addEventListener("change", () => load().catch(fail));
-    fill(view, el("section", { class: "card" }, el("div", { class: "toolbar" }, [el("div", { class: "grow" }, el("p", { class: "muted small", text: "CA signé hors taxes. Le CA encaissé arrivera avec la synchronisation iPaidThat (V3)." })), month])), body);
+    fill(view, el("section", { class: "card" }, el("div", { class: "toolbar" }, [el("div", { class: "grow" }, el("p", { class: "muted small", text: "CA signé hors taxes. Le CA encaissé vient d'iPaidThat, une fois la banque reliée." })), month])), body);
     await load();
   };
 
@@ -459,6 +459,7 @@
         foot: [
           d.team.breakevenReached ? badge("Point mort atteint", "ok") : d.team.breakevenConfigured ? badge("Point mort pas encore atteint") : badge("Point mort à configurer", "warn"),
           be ? el("span", { text: ` Point mort ${money(be.amount)}${be.estimated ? " (estimé)" : ""}${be.profitBeyond !== null ? ` · bénéfice du mois au-delà : ${money(be.profitBeyond)}` : ""}` }) : null,
+          d.team.collected !== null && d.team.collected !== undefined ? el("span", { text: ` · Encaissé (iPaidThat) : ${money(d.team.collected)} HT` }) : null,
         ],
       }),
     );
