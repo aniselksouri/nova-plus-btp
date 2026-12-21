@@ -340,6 +340,20 @@ fieldset.choice legend { font-size: 12px; font-weight: 680; color: var(--muted);
 .pay-blocked { border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; }
 .pay-blocked summary { cursor: pointer; font-weight: 700; font-size: 13px; color: #7d1f31; }
 .pay-blocked[open] summary { margin-bottom: 8px; }
+.ipt { display: grid; gap: 14px; }
+.ipt-sync { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; font-size: 13px; }
+.ipt-sync .grow { flex: 1 1 220px; min-width: 0; }
+.ipt-dot { width: 9px; height: 9px; border-radius: 50%; background: #1f9d63; flex: none; }
+.ipt-sync.bad { border-color: #f0b8c2; background: #fff6f7; color: #7d1f31; }
+.ipt-sync.bad .ipt-dot { background: #c8324d; }
+.ipt-notice { padding: 10px 14px; border: 1px solid #f1d38a; border-radius: 14px; background: #fffaf0; color: #6d4c06; font-size: 13px; line-height: 1.45; }
+.ipt-off { display: grid; gap: 6px; justify-items: center; }
+.ipt-off p { margin: 0; max-width: 52ch; }
+.ipt-filters { flex-wrap: wrap; justify-self: start; }
+.ipt-table td.ipt-chantier { min-width: 190px; }
+.ipt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px; }
+.ipt .secondary.small { padding: 6px 10px; font-size: 12.5px; border-radius: 9px; }
+.ipt-table tr.muted td { color: var(--muted); }
 .bad-text { color: var(--red) !important; }
 .inline-link { font-weight: 750; color: inherit; margin-left: 4px; }
 .boss { display: grid; gap: 18px; }
