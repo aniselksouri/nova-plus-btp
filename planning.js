@@ -4,6 +4,8 @@
 // ou le mois. Alertes en tête (ST au-delà de sa capacité, matériel, rétractation, retard), lots encore
 // sans dates en bas. Retours HSM du 17/12 (Otar) : le chargé de projet et le patron modifient les dates ici même
 // (une barre ou un lot à planifier ouvre la saisie) ; les autres ouvrent le planning du chantier sur le terrain.
+// Sur ordinateur et tablette, une barre se glisse (déplacer le lot) ou s'étire par sa poignée droite (changer la
+// fin) : au relâcher, la même saisie s'ouvre avec les nouvelles dates, à confirmer. Sur téléphone : la saisie seule.
 // Interface construite avec textContent (jamais de HTML venu des données).
 
 (() => {
@@ -112,6 +114,64 @@
   const terrainLink = (projectId) => `/terrain.html#chantier/${encodeURIComponent(projectId)}/planning`;
   let canWrite = false;
   let notice = null; // retour du dernier enregistrement (ST à prévenir, lots décalés, contrats)
+  const phone = window.matchMedia("(max-width: 700px)");
+  let justDragged = false; // le clic qui suit un glisser n'ouvre pas une seconde fois la saisie
+
+  // Glisser une barre : déplacer le lot (corps) ou changer sa fin (poignée droite), au jour près.
+  function dragStart(event, item) {
+    if (event.button !== 0 || phone.matches) return;
+    const bar = event.currentTarget;
+    const mode = event.target.closest(".pl-grip") ? "resize" : "move";
+    const dayWidth = bar.closest(".pl-grid")?.querySelector(".pl-head .pl-day")?.getBoundingClientRect().width || 0;
+    if (!dayWidth) return;
+    const x0 = event.clientX;
+    const span = isoDiff(item.startsOn, item.endsOn);
+    const margin = parseFloat(getComputedStyle(bar).marginRight) || 0;
+    const label = h("em", { class: "pl-drag-label" });
+    let active = false;
+    let delta = 0;
+    const dates = () => (mode === "move"
+      ? { startsOn: isoAdd(item.startsOn, delta), endsOn: isoAdd(item.endsOn, delta) }
+      : { startsOn: item.startsOn, endsOn: isoAdd(item.endsOn, delta) });
+    const reset = () => {
+      bar.classList.remove("dragging", "move", "resize");
+      bar.style.transform = "";
+      bar.style.marginRight = "";
+      label.remove();
+    };
+    const onMove = (moveEvent) => {
+      const dx = moveEvent.clientX - x0;
+      if (!active && Math.abs(dx) < 6) return;
+      if (!active) {
+        active = true;
+        try { bar.setPointerCapture(event.pointerId); } catch { /* pointeur déjà relâché */ }
+        bar.classList.add("dragging", mode);
+        bar.append(label);
+      }
+      moveEvent.preventDefault();
+      delta = Math.round(dx / dayWidth);
+      if (mode === "resize") delta = Math.max(-span, delta); // la fin ne passe jamais avant le début
+      if (mode === "move") bar.style.transform = `translateX(${delta * dayWidth}px)`;
+      else bar.style.marginRight = `${margin - delta * dayWidth}px`;
+      const next = dates();
+      const days = isoDiff(next.startsOn, next.endsOn) + 1;
+      label.textContent = `${fmt(next.startsOn, { day: "numeric", month: "short" })} → ${fmt(next.endsOn, { day: "numeric", month: "short" })} · ${days} j${delta ? ` (${delta > 0 ? "+" : ""}${delta})` : ""}`;
+    };
+    const finish = (endEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      const moved = active && delta !== 0 && endEvent.type === "pointerup";
+      reset();
+      if (!active) return;
+      justDragged = true;
+      setTimeout(() => { justDragged = false; }, 0);
+      if (moved) editLot(item, { ...dates(), gesture: mode === "move" ? `Lot glissé de ${delta > 0 ? "+" : ""}${delta} jour${Math.abs(delta) > 1 ? "s" : ""}` : `Fin ${delta > 0 ? "allongée" : "raccourcie"} de ${Math.abs(delta)} jour${Math.abs(delta) > 1 ? "s" : ""}` });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  }
 
   // État dans l'adresse : #semaine/2026-12-07 ou #mois/2026-12-07.
   function readHash() {
@@ -225,10 +285,20 @@
           const label = `${item.projectName} · ${item.lotName} — ${fmt(item.startsOn, { day: "numeric", month: "short" })} → ${fmt(item.endsOn, { day: "numeric", month: "short" })} · ${item.phaseLabel}`;
           return h(editable ? "button" : "a", {
             class: `pl-bar ${item.phase} ${cut} ${conflict ? "conflict" : ""}`,
-            ...(editable ? { type: "button", onclick: () => editLot(item), "aria-label": `Modifier les dates : ${label}` } : { href: terrainLink(item.projectId) }),
+            ...(editable ? {
+              type: "button",
+              onclick: () => { if (!justDragged) editLot(item); },
+              onpointerdown: (event) => dragStart(event, item),
+              "aria-label": `Modifier les dates : ${label}`,
+              "data-draggable": "true",
+            } : { href: terrainLink(item.projectId) }),
             style: { gridColumn: `${start + 2} / ${Math.max(start, end) + 3}`, gridRow: `${lane + 1}` },
-            title: label,
-          }, [h("strong", { text: item.projectName }), h("span", { text: `${item.lotName} · ${item.phaseLabel}` })]);
+            title: editable && !phone.matches ? `${label}\nGlisser pour déplacer, tirer le bord droit pour changer la fin.` : label,
+          }, [
+            h("strong", { text: item.projectName }),
+            h("span", { text: `${item.lotName} · ${item.phaseLabel}` }),
+            editable && !cut.includes("cut-end") ? h("i", { class: "pl-grip", "aria-hidden": "true" }) : null,
+          ]);
         }),
       ]);
     });
@@ -283,7 +353,7 @@
 
   // Saisie des dates d'un lot (même règle que sur le terrain : de nouvelles dates repassent en « proposé »
   // jusqu'à l'accord du ST, sauf si elles sont déjà confirmées ; option pour décaler les lots suivants).
-  async function editLot(item) {
+  async function editLot(item, preset = null) {
     let plan;
     try {
       plan = await api(`/api/terrain/chantiers/${encodeURIComponent(item.projectId)}/planning`);
@@ -293,9 +363,9 @@
     const lot = plan.lots.find((entry) => entry.lotId === item.lotId) || item;
     const lastEnd = plan.lots.filter((entry) => entry.endsOn && entry.lotId !== lot.lotId).map((entry) => entry.endsOn).sort().at(-1);
     const today = plan.today || parisToday();
-    const suggested = lot.startsOn || (lastEnd && lastEnd >= today ? isoAdd(lastEnd, 1) : today);
+    const suggested = preset?.startsOn || lot.startsOn || (lastEnd && lastEnd >= today ? isoAdd(lastEnd, 1) : today);
     const start = h("input", { type: "date", required: true, value: suggested });
-    const end = h("input", { type: "date", required: true, value: lot.endsOn || isoAdd(suggested, 4) });
+    const end = h("input", { type: "date", required: true, value: preset?.endsOn || lot.endsOn || isoAdd(suggested, 4) });
     const span = h("span", { class: "tr-field-hint" });
     const following = lot.startsOn ? plan.lots.filter((entry) => entry.lotId !== lot.lotId && entry.startsOn && entry.startsOn > lot.startsOn && entry.phase !== "done") : [];
     const shift = h("input", { type: "checkbox", checked: following.length > 0 });
@@ -323,6 +393,7 @@
       title: `${item.projectName} · ${lot.lotName}`,
       intro: st ? `ST : ${st.name}. De nouvelles dates repassent en « proposé » jusqu'à son accord.` : "Lot réalisé par l'équipe HSM.",
       body: [
+        preset?.gesture ? h("p", { class: "pl-gesture", text: `${preset.gesture} : vérifiez puis enregistrez.` }) : null,
         h("div", { class: "tr-dates-grid" }, [
           h("label", { class: "tr-field" }, [h("span", { text: "Début" }), start]),
           h("label", { class: "tr-field" }, [h("span", { text: "Fin" }), end]),
