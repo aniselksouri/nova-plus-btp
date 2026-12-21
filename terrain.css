@@ -644,3 +644,24 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .tr-cover { height: 220px; }
   .tr-multi-grid { grid-template-columns: repeat(6, 1fr); }
 }
+
+/* ---------- Matériel (« matériel livré ? ») ---------- */
+.tr-mat-lead { margin: 0 0 4px; color: var(--tr-muted); font-size: 14px; line-height: 1.4; }
+.tr-mat-group { display: grid; gap: 10px; margin-top: 14px; }
+.tr-mat-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.tr-mat { display: flex; align-items: center; gap: 12px; padding: 13px 14px; border: 1px solid var(--tr-line); border-radius: 16px; background: var(--tr-card); }
+.tr-mat.late { border-color: #f1b7ba; }
+.tr-mat-main { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.tr-mat-main strong { font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+.tr-mat-sub { color: var(--tr-muted); font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
+.tr-mat-state { justify-self: start; margin-top: 2px; padding: 3px 9px; border-radius: 8px; background: #eef0f4; color: #4a4f5c; font-size: 12px; font-weight: 720; }
+.tr-mat-state.ordered { background: var(--tr-accent-soft); color: var(--tr-accent); }
+.tr-mat-state.late { background: #fde8e9; color: #b4232b; }
+.tr-mat-state.to_order { background: #fff3dc; color: var(--tr-warn); }
+.tr-mat-state.site, .tr-mat-state.received { background: var(--tr-green-soft); color: var(--tr-green); }
+.tr-mat-state.pending { background: #fff3dc; color: var(--tr-warn); }
+.tr-mat-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+.tr-mat-actions .tr-link { margin: 0; }
+.tr-mat-thumb { width: 48px; height: 48px; border: 0; border-radius: 10px; background: #eef0f4 center / cover; cursor: pointer; }
+.tr-mat-done summary { padding: 8px 2px; color: var(--tr-muted); font-size: 14px; font-weight: 700; cursor: pointer; }
+.tr-mat-done[open] summary { margin-bottom: 6px; }

@@ -3502,3 +3502,9 @@ td select:disabled {
 /* Photo de couverture du chantier (choisie sur le terrain, retours HSM du 17/12). */
 .project-card.has-cover { padding-top: 0; overflow: hidden; }
 .project-card-cover { display: block; height: 120px; margin: 0 -18px 14px; background: #e6e8ee center / cover no-repeat; }
+
+/* Matériel noté reçu sur le chantier (terrain), en attente de validation au bureau */
+.supply-site-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; padding: 6px 10px; border-radius: 10px; background: #e4f5ee; color: #0d5c43; font-size: 12.5px; line-height: 1.35; }
+.supply-site-delivery a { color: inherit; }
+.supply-site-accept { padding: 4px 10px; border: 1px solid #12805c; border-radius: 999px; background: #12805c; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.supply-site-accept:disabled { opacity: 0.6; }

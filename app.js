@@ -1848,6 +1848,57 @@ function renderBilling() {
 // signé de plan menuiserie (signé depuis le terrain : fiche chantier → Docs → Faire signer).
 const joineryPlans = new Map();
 const isJoineryLine = (line) => /menuiser/i.test(String(line?.category || "").normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+// Matériel noté « reçu » sur le chantier (terrain) : affiché à côté de la ligne, le bureau la passe en « Reçu » d'un clic.
+// Le terrain n'écrit jamais dans le suivi de commandes ; seul ce clic du bureau change la ligne.
+const siteDeliveryCache = { map: new Map(), loadedAt: 0, loading: null };
+function siteDeliveryFor(project, line) {
+  return line && (line.status || "to_order") !== "received" ? siteDeliveryCache.map.get(`${project.id}\u0000${line.id}`) || null : null;
+}
+function refreshSiteDeliveries({ force = false } = {}) {
+  if (siteDeliveryCache.loading || (!force && Date.now() - siteDeliveryCache.loadedAt < 60000)) return;
+  siteDeliveryCache.loading = fetch("/api/terrain/livraisons", { credentials: "same-origin", cache: "no-store" })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((body) => {
+      if (!body) return;
+      const before = JSON.stringify([...siteDeliveryCache.map.entries()]);
+      siteDeliveryCache.map = new Map((body.deliveries || []).map((item) => [`${item.projectId}\u0000${item.orderId}`, item]));
+      if (JSON.stringify([...siteDeliveryCache.map.entries()]) !== before && elements.ordersList) renderOrders();
+    })
+    .catch(() => {})
+    .finally(() => {
+      siteDeliveryCache.loadedAt = Date.now();
+      siteDeliveryCache.loading = null;
+    });
+}
+function siteDeliveryHtml(project, line) {
+  const delivery = siteDeliveryFor(project, line);
+  if (!delivery) return "";
+  const when = delivery.receivedOn ? new Date(`${delivery.receivedOn}T12:00:00Z`).toLocaleDateString("fr-FR") : "";
+  return `<span class="supply-site-delivery">
+      <span><strong>Reçu sur le chantier le ${escapeHtml(when)}</strong>${delivery.by ? ` par ${escapeHtml(delivery.by)}` : ""}${delivery.note ? ` · ${escapeHtml(delivery.note)}` : ""}${delivery.photoUrl ? ` · <a href="${escapeHtml(delivery.photoUrl)}" target="_blank" rel="noopener">photo</a>` : ""}</span>
+      <button type="button" class="supply-site-accept" data-accept-site-delivery="${escapeHtml(line.id)}">Passer en « Reçu »</button>
+    </span>`;
+}
+async function acceptSiteDelivery(button) {
+  const project = activeProject();
+  const line = (project.supplyOrders || []).find((item) => item.id === button.dataset.acceptSiteDelivery);
+  const delivery = siteDeliveryFor(project, line);
+  if (!line || !delivery) return;
+  if (isJoineryLine(line) && (line.status || "to_order") === "to_order") {
+    button.disabled = true;
+    const plan = await loadJoineryPlan(project.id, { force: true });
+    button.disabled = false;
+    if (!plan.signed) {
+      alert("Plan menuiserie non signé : cette ligne Menuiserie reste « À commander ». Faites signer le plan au client, puis revenez ici.");
+      return;
+    }
+  }
+  line.status = "received";
+  line.receivedDate = delivery.receivedOn || line.receivedDate || "";
+  saveState();
+  renderOrders();
+}
+
 async function loadJoineryPlan(projectId, { force = false } = {}) {
   if (!force && joineryPlans.has(projectId)) return joineryPlans.get(projectId);
   const pending = fetch(`/api/terrain/chantiers/${encodeURIComponent(projectId)}/menuiserie`, { credentials: "same-origin", cache: "no-store" })
@@ -1934,6 +1985,7 @@ function renderOrders() {
     <p>Les commandes importées, les prix modifiés et les statuts ci-dessous sont enregistrés uniquement sur ce chantier.</p>
   `;
   renderJoineryRule(project, orders);
+  refreshSiteDeliveries();
   elements.ordersDashboard.innerHTML = `
     <article>
       <span>Lignes</span>
@@ -2019,6 +2071,7 @@ function renderOrders() {
                       <input type="text" value="${escapeHtml(line.label)}" data-supply-field="label" data-supply-id="${line.id}" />
                     </label>
                     <small>${supplyLineMeta(line)}</small>
+                    ${siteDeliveryHtml(project, line)}
                   </div>
                 </div>
                 <label class="supply-supplier-field">
@@ -3552,6 +3605,12 @@ function bindEvents() {
       project.supplyOrders.push(createSupplyOrderLine(addSupplyLineButton.dataset.addSupplyLine || "À classer"));
       saveState();
       renderOrders();
+      return;
+    }
+
+    const acceptDeliveryButton = event.target.closest("[data-accept-site-delivery]");
+    if (acceptDeliveryButton) {
+      acceptSiteDelivery(acceptDeliveryButton);
       return;
     }
 
