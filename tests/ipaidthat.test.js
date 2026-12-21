@@ -228,3 +228,130 @@ test("iPaidThat non branché : la page le dit, aucune synchronisation, aucun app
   assert.equal(ok(await otar.get("/api/crm/dashboard")).dashboard.team.collected, null);
   assert.deepEqual(calls, []);
 });
+
+test("iPaidThat, circuit du cahier : échéance client et facture ST passées en payées, lot et commande, écarts, synthèses et export", async (t) => {
+  const FAKE_PDF = `data:application/pdf;base64,${Buffer.from("%PDF-1.4\n% devis signé\n").toString("base64")}`;
+  const fake = fakeIpaidthat();
+  fake.entries = [];
+  const server = await startTestServer({ stateJson: { projects: [], subcontractors: [], suppliers: [], library: [] }, env: { IPAIDTHAT_API_KEY: KEY, IPAIDTHAT_BASE_URL: BASE }, fetch: fake.fetch, sleep: async () => {} });
+  t.after(() => server.close());
+  const otar = (await loggedInClient(server, { email: "otar@test.fr", role: "admin", name: "Otar" })).client;
+  const sarah = (await loggedInClient(server, { email: "secretariat@test.fr", role: "secretariat", name: "Sarah" })).client;
+  const db = server.app.db;
+
+  // Devis signé dans Nova : dossier, chantier et échéancier client.
+  const { dossier } = ok(await otar.post("/api/dossiers", { clientName: "Mme MARTIN" }));
+  const { quote } = ok(await otar.post(`/api/dossiers/${dossier.id}/quotes`, { executionDelay: "4 semaines" }));
+  const line = (lotName, quantity) => ({ lotName, label: `Travaux ${lotName}`, unit: "u", quantity, mode: "labor", stScope: "none", laborCost: 100, laborCostSource: "manual", laborMargin: 45, vatRate: 10 });
+  ok(await otar.put(`/api/quotes/${quote.id}`, { lines: [line("Plomberie", 30), line("Peinture", 10)] }));
+  const signed = ok(await otar.post(`/api/quotes/${quote.id}/sign`, { reducedVatCertified: true, method: "upload", file: { name: "devis-signe.pdf", type: "application/pdf", dataUrl: FAKE_PDF } }));
+  const projectId = signed.chantier.projectId;
+  const steps = ok(await sarah.get("/api/payments")).dossiers[0].client;
+  const first = steps[0];
+  assert.equal(first.status === "paid", false);
+
+  // Suivi du bureau : une commande de matériel prévue à 450 € HT sur le chantier.
+  const state = await server.app.stateStore.get();
+  const project = state.data.projects.find((p) => p.id === projectId);
+  project.supplyOrders = [{ id: "cmd-1", category: "Plomberie", label: "Chauffe-eau", supplier: "Cedeo", status: "in_progress", purchasePrice: 450 }];
+  const [adminRow] = await db.query("SELECT * FROM users WHERE email = 'otar@test.fr'");
+  await server.app.stateStore.save({ data: state.data, baseVersion: state.version, user: adminRow, ip: "test" });
+  const plomberie = project.lots.find((l) => l.name === "Plomberie");
+
+  // Facture ST saisie dans Nova (950 € HT) ; iPaidThat la voit à 1 000 € HT (autoliquidation : pas de TVA).
+  const [st] = await db.query("INSERT INTO subcontractors (name, lots) VALUES ('Plomberie Dupont', '{}'::text[]) RETURNING id");
+  const [stInvoice] = await db.query("INSERT INTO site_st_invoices (project_id, subcontractor_id, ref, invoice_on, amount) VALUES ($1, $2, 'F-77', $3, 950) RETURNING id", [projectId, st.id, day(-10)]);
+  const paid = (fields) => ({ ...fields, amount_to_pay: 0, status: "PAID", status_group: "VALIDATED" });
+  fake.entries = [
+    entry(10, paid({ type: "Credit", provider_computed_name: "Mme MARTIN", invoice_number: "FA-1", total: first.amount, detail: { vat: round(first.amount / 11), tags: [], associated_bank_transactions: [{ transaction: { id: 1, date: day(0), amount: first.amount } }] } })),
+    entry(11, paid({ provider_computed_name: "SARL Plomberie Dupont", invoice_number: "F-77", total: 1000, detail: { vat: 0, tags: [], associated_bank_transactions: [{ transaction: { id: 2, date: day(-1), amount: 1000 } }] } })),
+    entry(12, { provider_computed_name: "Cedeo", invoice_number: "C-9", total: 600, amount_to_pay: 600, detail: { vat: 100, tags: [], associated_bank_transactions: [] } }),
+    entry(13, { provider_computed_name: "=HYPERLINK(\"http://x\")", invoice_number: "Z", total: 10, amount_to_pay: 10 }),
+  ];
+  const synced = await server.app.ipaidthat.sync({ trigger: "test" });
+  assert.equal(synced.ok, true, synced.error);
+  assert.equal(synced.counts.stInvoicesPaid, 0, "rien n'est appliqué sans rattachement");
+
+  let view = ok(await sarah.get("/api/ipaidthat"));
+  const doc = (id) => view.documents.find((d) => d.id === id);
+  // Propositions : l'échéance au même montant TTC ; la facture ST au même numéro.
+  assert.equal(doc(10).suggestion.projectId, projectId);
+  assert.equal(doc(10).suggestion.stepKey, first.key);
+  assert.equal(doc(11).suggestion.stInvoiceId, Number(stInvoice.id));
+  assert.ok(view.clientSteps.some((s) => s.key === first.key && s.projectId === projectId));
+  assert.equal(view.projects.find((p) => p.id === projectId).orders[0].price, undefined, "prix d'achat masqué au secrétariat");
+  assert.equal(ok(await otar.get("/api/ipaidthat")).projects.find((p) => p.id === projectId).orders[0].price, 450, "visible pour le patron");
+
+  // Échéance client réglée dans iPaidThat → encaissée dans Nova (commissions et ST débloqués par le registre).
+  const linkedSale = ok(await sarah.post("/api/ipaidthat/factures/10/chantier", { projectId, dossierId: doc(10).suggestion.dossierId, stepKey: first.key, source: "suggestion" }));
+  assert.equal(linkedSale.applied.clientSteps, 1);
+  const after = ok(await sarah.get("/api/payments")).dossiers[0].client.find((s) => s.key === first.key);
+  assert.equal(after.status, "paid");
+  assert.equal(after.paidOn, day(0), "date du rapprochement bancaire");
+  const [payment] = await db.query("SELECT source, paid_by, invoice_ref FROM payments WHERE kind = 'client'");
+  assert.deepEqual([payment.source, payment.paid_by, payment.invoice_ref], ["ipaidthat", null, "FA-1"]);
+
+  // Facture ST réglée dans iPaidThat → payée dans Nova (marquée iPaidThat), écart de 50 € signalé, lot précisé.
+  ok(await sarah.post("/api/ipaidthat/factures/11/chantier", { projectId, stInvoiceId: stInvoice.id, lotId: "lot-inconnu" }), 400);
+  const linkedSt = ok(await sarah.post("/api/ipaidthat/factures/11/chantier", { projectId, stInvoiceId: stInvoice.id, lotId: plomberie.id }));
+  assert.equal(linkedSt.applied.stInvoices, 1);
+  const [inv] = await db.query("SELECT paid_on, paid_source, approved_at FROM site_st_invoices WHERE id = $1", [stInvoice.id]);
+  assert.deepEqual([inv.paid_on, inv.paid_source, inv.approved_at], [day(-1), "ipaidthat", null]);
+  ok(await sarah.post("/api/ipaidthat/factures/12/chantier", { projectId, stInvoiceId: stInvoice.id }), 409);
+  ok(await sarah.post("/api/ipaidthat/factures/10/chantier", { projectId, orderId: "cmd-1" }), 400);
+
+  // Commande : prévue 450 € HT, facturée 500 € HT → écart.
+  ok(await sarah.post("/api/ipaidthat/factures/12/chantier", { projectId, orderId: "cmd-1", lotId: plomberie.id }));
+  view = ok(await sarah.get("/api/ipaidthat"));
+  assert.deepEqual(doc(11).gaps.map((g) => [g.kind, g.expected, g.actual]), [["st", 950, 1000]]);
+  assert.deepEqual(doc(12).gaps.map((g) => [g.kind, g.expected, g.actual]), [["order", null, 500]], "secrétariat : écart signalé sans le prix prévu");
+  assert.deepEqual(ok(await otar.get("/api/ipaidthat")).documents.find((d) => d.id === 12).gaps.map((g) => [g.kind, g.expected, g.actual]), [["order", 450, 500]]);
+  assert.equal(doc(10).gaps.length, 0);
+  assert.equal(doc(11).link.lotName, "Plomberie");
+  assert.equal(doc(11).link.stInvoicePaidByIpaidthat, true);
+  assert.equal(doc(10).link.stepPaid, true);
+  assert.equal(view.totals.gaps, 2);
+
+  // Synthèses : marge réelle du chantier, coût par lot, volume par fournisseur.
+  const chantier = view.chantiers.find((c) => c.projectId === projectId);
+  const saleHt = Math.round((first.amount - Math.round(first.amount / 11 * 100) / 100) * 100) / 100;
+  assert.equal(chantier.salesHt, saleHt);
+  assert.equal(chantier.collected, first.amount);
+  assert.equal(chantier.purchasesHt, 1500);
+  assert.equal(chantier.marginHt, Math.round((saleHt - 1500) * 100) / 100);
+  assert.deepEqual(chantier.lots, [{ name: "Plomberie", ht: 1500 }]);
+  assert.equal(chantier.gaps, 2);
+  assert.deepEqual(view.fournisseurs.map((f) => [f.name, f.ht]), [["SARL Plomberie Dupont", 1000], ["Cedeo", 500], ["=HYPERLINK(\"http://x\")", 10]]);
+
+  // Une nouvelle synchro ne rejoue rien (déjà payé) et ne touche pas une saisie manuelle.
+  const again = await server.app.ipaidthat.sync({ trigger: "test" });
+  assert.deepEqual([again.counts.stInvoicesPaid, again.counts.clientStepsPaid], [0, 0]);
+  const [{ n }] = await db.query("SELECT count(*)::int AS n FROM payments WHERE kind = 'client' AND cancelled_at IS NULL");
+  assert.equal(n, 1);
+  const paidStep = ok(await sarah.get("/api/payments")).dossiers[0].client.find((st) => st.key === first.key);
+  assert.equal(paidStep.paidVia, "ipaidthat");
+  // Le bureau annule cet encaissement à la main : la synchro suivante ne le recrée pas.
+  ok(await sarah.post(`/api/payments/${paidStep.paymentId}/cancel`, { reason: "Erreur de rattachement" }));
+  const third = await server.app.ipaidthat.sync({ trigger: "test" });
+  assert.equal(third.counts.clientStepsPaid, 0);
+  assert.equal(ok(await sarah.get("/api/payments")).dossiers[0].client.find((st) => st.key === first.key).status === "paid", false);
+  const [{ kept }] = await db.query("SELECT count(*)::int AS kept FROM payments WHERE kind = 'client'");
+  assert.equal(kept, 1, "l'encaissement annulé reste dans l'historique");
+
+  // Export CSV (format à confirmer avec l'expert-comptable) : Excel français, aucune formule injectée.
+  const csv = await fetch(`${server.base}/api/ipaidthat/export?type=chantiers&annee=${day(0).slice(0, 4)}`, { headers: { cookie: sarah.cookie } });
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get("content-type"), /text\/csv/);
+  const bytes = Buffer.from(await csv.arrayBuffer());
+  assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], "BOM pour Excel");
+  const body = bytes.toString("utf8");
+  assert.match(body, /^\ufeffChantier;Client;/);
+  assert.match(body, /MARTIN/);
+  const factures = await (await fetch(`${server.base}/api/ipaidthat/export?type=factures`, { headers: { cookie: sarah.cookie } })).text();
+  assert.match(factures, /'=HYPERLINK/, "cellule neutralisée");
+  assert.equal((await fetch(`${server.base}/api/ipaidthat/export?type=fournisseurs`)).status, 401);
+});
+
+function round(n) {
+  return Math.round(n * 100) / 100;
+}

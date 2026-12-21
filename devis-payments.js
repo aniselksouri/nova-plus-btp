@@ -45,33 +45,60 @@
     ["topay", "À payer"],
     ["tocollect", "À encaisser"],
     ["unlinked", "À rattacher"],
+    ["gaps", "Écarts"],
     ["all", "Toutes"],
   ];
+  const IPT_SUMMARIES = [
+    ["chantiers", "Par chantier"],
+    ["fournisseurs", "Par fournisseur"],
+  ];
   let iptFilter = "topay";
+  let iptYear = "";
 
   function iptChantierSheet(doc, data, reload) {
-    const project = el("select", {}, options([["", "Choisir un chantier"], ...data.projects.map((p) => [p.id, p.client ? `${p.name} · ${p.client}` : p.name])], doc.link?.projectId || doc.suggestion?.projectId || ""));
+    const preset = doc.link || doc.suggestion || {};
+    const project = el("select", {}, options([["", "Choisir un chantier"], ...data.projects.map((p) => [p.id, p.client ? `${p.name} · ${p.client}` : p.name])], preset.projectId || ""));
+    const lot = el("select", {});
     const invoice = el("select", {});
-    const invoiceField = field("Facture ST correspondante", invoice, "Facultatif : la facture du sous-traitant saisie sur ce chantier.");
-    const refreshInvoices = () => {
-      const list = data.stInvoices.filter((inv) => inv.projectId === project.value);
-      fill(invoice, options([["", "Aucune"], ...list.map((inv) => [inv.id, `${inv.st} · n° ${inv.ref} · ${money(inv.amount)} HT`])], doc.link?.stInvoiceId || (doc.suggestion?.projectId === project.value ? doc.suggestion?.stInvoiceId : "") || ""));
-      invoiceField.hidden = doc.kind !== "achat" || !list.length;
+    const order = el("select", {});
+    const step = el("select", {});
+    const lotField = field("Lot", lot, "Pour suivre le coût réel lot par lot.");
+    const invoiceField = field("Facture ST correspondante", invoice, "Payée dans iPaidThat, elle passera en payée dans Nova.");
+    const orderField = field("Commande de matériel", order, "Le prix facturé est comparé au prix prévu.");
+    const stepField = field("Échéance client réglée", step, "Réglée dans iPaidThat, l'échéance passera en encaissée (commissions et ST débloqués).");
+    const refresh = () => {
+      const p = data.projects.find((x) => x.id === project.value);
+      fill(lot, options([["", "Aucun lot précis"], ...(p?.lots || []).map((l) => [l.id, l.name])], preset.lotId || ""));
+      lotField.hidden = !p || !p.lots.length;
+      const invoices = data.stInvoices.filter((inv) => inv.projectId === project.value && (!inv.taken || inv.id === preset.stInvoiceId));
+      fill(invoice, options([["", "Aucune"], ...invoices.map((inv) => [inv.id, `${inv.st} · n° ${inv.ref || "—"} · ${money(inv.amount)} HT${inv.paid ? " · payée" : ""}`])], preset.stInvoiceId || ""));
+      invoiceField.hidden = doc.kind !== "achat" || !invoices.length;
+      fill(order, options([["", "Aucune"], ...(p?.orders || []).map((o) => [o.id, `${o.label || "Commande"}${o.supplier ? ` · ${o.supplier}` : ""}${o.price ? ` · ${money(o.price)} HT` : ""}`])], preset.orderId || ""));
+      orderField.hidden = doc.kind !== "achat" || !(p?.orders || []).length;
+      const steps = data.clientSteps.filter((st) => st.projectId === project.value && (st.status !== "paid" || st.key === preset.stepKey) && (!st.taken || st.key === preset.stepKey));
+      fill(step, options([["", "Aucune"], ...steps.map((st) => [`${st.dossierId}|${st.key}`, `${st.label} · ${money(st.amount)} TTC · devis ${st.quoteNumber}`])], preset.stepKey ? `${preset.dossierId}|${preset.stepKey}` : ""));
+      stepField.hidden = doc.kind !== "vente" || !steps.length;
     };
-    project.addEventListener("change", refreshInvoices);
-    refreshInvoices();
+    project.addEventListener("change", () => { Object.keys(preset).forEach((k) => { if (k !== "projectId") delete preset[k]; }); refresh(); });
+    refresh();
     sheet({
-      title: doc.link ? "Changer de chantier" : "Rattacher à un chantier",
+      title: doc.link ? "Modifier le rattachement" : "Rattacher à un chantier",
       intro: `${doc.provider || "Tiers inconnu"}${doc.invoiceNumber ? ` · n° ${doc.invoiceNumber}` : ""} · ${money(doc.total)} TTC. Rien n'est modifié dans iPaidThat.`,
-      body: [field("Chantier", project), invoiceField],
-      actions: [{ label: "Rattacher", primary: true, onClick: async () => {
+      body: [field("Chantier", project), lotField, invoiceField, orderField, stepField],
+      actions: [{ label: doc.link ? "Enregistrer" : "Rattacher", primary: true, onClick: async () => {
         if (!project.value) return toast("Choisissez un chantier.", "error"), false;
-        await api(`/api/ipaidthat/factures/${doc.id}/chantier`, { method: "POST", body: { projectId: project.value, stInvoiceId: invoiceField.hidden ? null : invoice.value || null } });
-        toast("Facture rattachée.");
+        const [dossierId, stepKey] = !stepField.hidden && step.value ? step.value.split("|") : [null, null];
+        const result = await api(`/api/ipaidthat/factures/${doc.id}/chantier`, { method: "POST", body: {
+          projectId: project.value, lotId: lotField.hidden ? null : lot.value || null, stInvoiceId: invoiceField.hidden ? null : invoice.value || null,
+          orderId: orderField.hidden ? null : order.value || null, dossierId, stepKey,
+        } });
+        toast(iptAppliedText(result.applied) || "Facture rattachée.");
         await reload();
       } }],
     });
   }
+
+  const iptAppliedText = (applied) => [applied?.stInvoices ? "Facture ST passée en payée (réglée dans iPaidThat)." : "", applied?.clientSteps ? "Échéance encaissée (réglée dans iPaidThat)." : ""].filter(Boolean).join(" ");
 
   function iptUnlinkSheet(doc, reload) {
     const reason = el("textarea", { rows: 2, placeholder: "Mauvais chantier, facture générale…" });
@@ -92,7 +119,7 @@
   function ipaidthatView() {
     const box = el("div", { class: "ipt" }, el("div", { class: "empty", text: "Chargement d'iPaidThat…" }));
     const load = async () => {
-      const data = await api("/api/ipaidthat");
+      const data = await api(`/api/ipaidthat${iptYear ? `?annee=${iptYear}` : ""}`);
       fill(box, iptContent(data, load));
     };
     load().catch((error) => { fill(box, empty("iPaidThat est indisponible pour le moment.")); fail(error); });
@@ -130,18 +157,48 @@
         el("span", { text: " Tant que le compte bancaire n'y est pas relié, Nova ne voit pas les règlements : l'encaissé reste à zéro. À faire dans iPaidThat, rubrique Banques." }),
       ]));
     }
+    // Les 4 chiffres clés mènent directement à la liste correspondante.
+    const shortcut = (node, key) => {
+      node.classList.add("ipt-shortcut");
+      node.setAttribute("role", "button");
+      node.setAttribute("tabindex", "0");
+      node.title = "Voir la liste";
+      const go = () => { iptFilter = key; fill(navBox, nav()); fill(listBox, iptTable(data, reload)); listBox.scrollIntoView({ behavior: "smooth", block: "start" }); };
+      node.addEventListener("click", go);
+      node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go(); } });
+      return node;
+    };
     head.push(el("div", { class: "stats compact-stats pay-stats" }, [
-      stat("À payer", money(t.toPay), t.toPayLate ? `dont ${money(t.toPayLate)} en retard` : `${t.toPayCount} facture(s), aucun retard`, t.toPayLate ? "bad" : ""),
-      stat("À encaisser", money(t.toCollect), t.toCollectLate ? `dont ${money(t.toCollectLate)} en retard` : `${t.toCollectCount} facture(s), aucun retard`, t.toCollectLate ? "bad" : ""),
-      stat("Encaissé ce mois", money(t.collectedMonth), t.bankLinked ? "TTC, vu dans iPaidThat" : "banque non reliée", t.collectedMonth ? "ok" : ""),
-      stat("À rattacher", String(t.unlinked), "facture(s) sans chantier", t.unlinked ? "warn" : "ok"),
+      shortcut(stat("À payer", money(t.toPay), t.toPayLate ? `dont ${money(t.toPayLate)} en retard` : `${t.toPayCount} facture(s), aucun retard`, t.toPayLate ? "bad" : ""), "topay"),
+      shortcut(stat("À encaisser", money(t.toCollect), t.toCollectLate ? `dont ${money(t.toCollectLate)} en retard` : `${t.toCollectCount} facture(s), aucun retard`, t.toCollectLate ? "bad" : ""), "tocollect"),
+      shortcut(stat("Encaissé ce mois", money(t.collectedMonth), t.bankLinked ? "TTC, vu dans iPaidThat" : "banque non reliée", t.collectedMonth ? "ok" : ""), "chantiers"),
+      shortcut(stat(t.gaps ? "À vérifier" : "À rattacher", t.gaps ? String(t.gaps) : String(t.unlinked), t.gaps ? `écart(s) avec Nova · ${t.unlinked} sans chantier` : "facture(s) sans chantier", t.gaps ? "bad" : t.unlinked ? "warn" : "ok"), t.gaps ? "gaps" : "unlinked"),
     ]));
-    const filters = el("div", { class: "segmented ipt-filters", role: "tablist" }, IPT_FILTERS.map(([key, label]) => el("button", {
-      type: "button", role: "tab", "aria-pressed": String(iptFilter === key), "aria-selected": String(iptFilter === key), text: label,
-      onclick: () => { iptFilter = key; fill(listBox, iptTable(data, reload)); filters.querySelectorAll("button").forEach((b, i) => { const on = IPT_FILTERS[i][0] === key; b.setAttribute("aria-pressed", String(on)); b.setAttribute("aria-selected", String(on)); }); },
-    })));
-    const listBox = el("div", {}, iptTable(data, reload));
-    return [...head, filters, listBox];
+    const counts = { topay: t.toPayCount, tocollect: t.toCollectCount, unlinked: t.unlinked, gaps: t.gaps };
+    const group = (title, items) => el("div", { class: "ipt-group" }, [
+      el("span", { class: "ipt-group-title", text: title }),
+      el("div", { class: "segmented ipt-filters", role: "tablist" }, items.map(([key, label]) => el("button", {
+        type: "button", role: "tab", "aria-pressed": String(iptFilter === key), "aria-selected": String(iptFilter === key),
+        onclick: () => { iptFilter = key; fill(navBox, nav()); fill(listBox, iptTable(data, reload)); },
+      }, [label, counts[key] ? el("span", { class: `ipt-count${key === "gaps" ? " bad" : ""}`, text: String(counts[key]) }) : null]))),
+    ]);
+    const nav = () => [group("Factures", IPT_FILTERS), group("Bilans", IPT_SUMMARIES)];
+    const navBox = el("div", { class: "ipt-nav" }, nav());
+    const listBox = el("div", { class: "ipt-list" }, iptTable(data, reload));
+    return [...head, navBox, listBox];
+  }
+
+  // Année + export, uniquement dans les bilans (pour l'expert-comptable).
+  function iptSummaryTools(data, type, reload) {
+    const year = el("select", { "aria-label": "Année" }, options([["", "Toutes les années"], ...data.years.map((y) => [y, y])], iptYear));
+    year.addEventListener("change", () => { iptYear = year.value; reload().catch(fail); });
+    const href = (kind) => `/api/ipaidthat/export?type=${kind}${iptYear ? `&annee=${iptYear}` : ""}`;
+    return el("div", { class: "ipt-tools" }, [
+      year,
+      el("span", { class: "grow" }),
+      el("a", { class: "button", href: href(type), download: "", text: "Exporter ce bilan (Excel)" }),
+      el("a", { class: "button", href: href("factures"), download: "", text: "Toutes les factures (Excel)" }),
+    ]);
   }
 
   function iptTable(data, reload) {
@@ -149,29 +206,35 @@
       topay: (d) => d.kind === "achat" && d.toPay > 0 && !d.voided && !d.gone,
       tocollect: (d) => d.kind === "vente" && d.toPay > 0 && !d.voided && !d.gone,
       unlinked: (d) => !d.link && !d.voided && !d.gone,
+      gaps: (d) => (d.gaps || []).length > 0,
       all: () => true,
     }[iptFilter];
+    if (iptFilter === "chantiers") return iptChantiers(data, reload);
+    if (iptFilter === "fournisseurs") return iptFournisseurs(data, reload);
     const docs = data.documents.filter(keep).sort((a, b) => (iptFilter === "topay" || iptFilter === "tocollect" ? String(a.dueDate || "9999").localeCompare(String(b.dueDate || "9999")) : 0));
-    if (!docs.length) return empty({ topay: "Aucune facture d'achat à payer.", tocollect: "Aucune facture de vente à encaisser.", unlinked: "Toutes les factures sont rattachées à un chantier.", all: "Aucune facture dans iPaidThat." }[iptFilter]);
+    if (!docs.length) return empty({ topay: "Aucune facture d'achat à payer.", tocollect: "Aucune facture de vente à encaisser.", unlinked: "Toutes les factures sont rattachées à un chantier.", gaps: "Aucun écart entre iPaidThat et Nova.", all: "Aucune facture dans iPaidThat." }[iptFilter]);
     const rows = docs.map((d) => {
       const due = d.toPay > 0 && d.dueDate
         ? (d.late ? [badge("bad", "En retard"), el("span", { class: "sub", text: `dû le ${dateFr(d.dueDate)}` })] : dateFr(d.dueDate))
         : d.paid ? badge("ok", d.paidOn ? `Réglée le ${dateFr(d.paidOn)}` : "Réglée", d.bank ? "Rapprochée de la banque dans iPaidThat" : d.paidWithoutBank ? "Marquée payée sans banque dans iPaidThat" : null) : "—";
       let chantierCell;
       if (d.link) {
-        chantierCell = [el("strong", { text: d.link.projectName }), el("span", { class: "sub", text: d.link.stInvoiceId ? "avec sa facture ST" : `par ${d.link.by || "—"}` }),
+        const details = [d.link.lotName ? `Lot ${d.link.lotName}` : "", d.link.stInvoiceId ? `Facture ST n° ${d.link.stInvoiceRef || "—"}${d.link.stInvoicePaidByIpaidthat ? " · payée via iPaidThat" : ""}` : "", d.link.orderLabel ? `Commande ${d.link.orderLabel}` : "", d.link.stepLabel ? `Échéance ${d.link.stepLabel}${d.link.stepPaid ? " · encaissée" : ""}` : ""].filter(Boolean);
+        chantierCell = [el("strong", { text: d.link.projectName }), el("span", { class: "sub", text: details.join(" · ") || `par ${d.link.by || "—"}` }),
+          ...(d.gaps || []).map((g) => el("span", { class: "ipt-gap" }, [badge("bad", "Écart"), el("span", { text: ` ${g.text}` })])),
           data.canLink ? el("span", { class: "ipt-actions" }, [
-            el("button", { type: "button", class: "link", text: "Changer", onclick: () => iptChantierSheet(d, data, reload) }),
+            el("button", { type: "button", class: "link", text: "Modifier", onclick: () => iptChantierSheet(d, data, reload) }),
             el("button", { type: "button", class: "link", text: "Détacher", onclick: () => iptUnlinkSheet(d, reload) }),
           ]) : null];
       } else if (d.voided || d.gone) {
         chantierCell = el("span", { class: "muted", text: "—" });
       } else if (d.suggestion && data.canLink) {
         chantierCell = [el("span", { class: "sub", text: d.suggestion.reason }), el("span", { class: "ipt-actions" }, [
-          el("button", { type: "button", class: "secondary small", text: `Rattacher à ${d.suggestion.projectName}`, onclick: async (event) => {
+          el("button", { type: "button", class: "secondary small", text: `Rattacher à ${d.suggestion.projectName}${d.suggestion.stepLabel ? ` · ${d.suggestion.stepLabel}` : ""}`, onclick: async (event) => {
+            let result = null;
             try {
-              await busy(event.currentTarget, () => api(`/api/ipaidthat/factures/${d.id}/chantier`, { method: "POST", body: { projectId: d.suggestion.projectId, stInvoiceId: d.suggestion.stInvoiceId || null, source: "suggestion" } }));
-              toast("Facture rattachée.");
+              await busy(event.currentTarget, () => api(`/api/ipaidthat/factures/${d.id}/chantier`, { method: "POST", body: { projectId: d.suggestion.projectId, stInvoiceId: d.suggestion.stInvoiceId || null, lotId: d.suggestion.lotId || null, dossierId: d.suggestion.dossierId || null, stepKey: d.suggestion.stepKey || null, source: "suggestion" } })).then((r) => (result = r));
+              toast(iptAppliedText(result?.applied) || "Facture rattachée.");
               await reload();
             } catch (error) { fail(error); }
           } }),
@@ -192,6 +255,56 @@
       ]);
     });
     return table(["Date", "Tiers", "Type", { text: "TTC", class: "num" }, { text: "Reste dû", class: "num" }, "Échéance", "Statut iPaidThat", "Chantier"], rows, "ipt-table");
+  }
+
+  function iptChantiers(data, reload) {
+    const line = (label, value, tone = "") => el("div", { class: `ipt-line ${tone}` }, [el("span", { text: label }), el("strong", { text: value })]);
+    const cards = data.chantiers.map((c) => el("article", { class: "ipt-site" }, [
+      el("header", {}, [
+        el("div", {}, [el("h3", { text: c.name }), el("span", { class: "sub", text: [c.client, `${c.documents} facture(s)`].filter(Boolean).join(" · ") })]),
+        el("div", { class: `ipt-margin${!c.purchasesHt ? " none" : c.marginHt < 0 ? " neg" : ""}` }, [
+          el("span", { text: "Marge réelle" }),
+          el("strong", { text: c.purchasesHt ? money(c.marginHt) : "—" }),
+          el("small", { text: !c.purchasesHt ? "aucune dépense rattachée" : c.marginRate === null ? "HT" : `HT · ${pct(c.marginRate)}` }),
+        ]),
+      ]),
+      el("div", { class: "ipt-cols" }, [
+        el("div", {}, [el("h4", { text: "Ventes" }),
+          line("Facturé HT", money(c.salesHt)),
+          line("Encaissé TTC", money(c.collected), c.collected ? "ok" : ""),
+          line("Reste à encaisser TTC", money(c.toCollect), c.toCollect ? "warn" : ""),
+          c.saleHt ? line("Vendu HT (suivi chantier)", money(c.saleHt), "muted") : null]),
+        el("div", {}, [el("h4", { text: "Dépenses" }),
+          line("Achats et ST HT", money(c.purchasesHt)),
+          line("Payé TTC", money(c.paid)),
+          line("Reste à payer TTC", money(c.toPay), c.toPay ? "warn" : "")]),
+      ]),
+      c.lots.length || c.gaps ? el("footer", {}, [
+        c.lots.length ? el("span", { class: "ipt-chip-title", text: "Dépenses par lot" }) : null,
+        ...c.lots.map((l) => el("span", { class: "ipt-chip", text: `${l.name} ${money(l.ht)}` })),
+        c.gaps ? el("button", { type: "button", class: "ipt-chip bad", text: `${c.gaps} écart(s) à vérifier`, onclick: () => { iptFilter = "gaps"; reload().catch(fail); } }) : null,
+      ]) : null,
+    ]));
+    return [
+      iptSummaryTools(data, "chantiers", reload),
+      el("p", { class: "muted small ipt-help", text: "Uniquement les factures rattachées au chantier. Marge réelle = facturé HT − achats et ST HT." }),
+      cards.length ? el("div", { class: "ipt-sites" }, cards) : empty("Aucune facture rattachée à un chantier pour l'instant. Rattachez-les depuis « À rattacher »."),
+    ];
+  }
+
+  function iptFournisseurs(data, reload) {
+    const rows = data.fournisseurs.map((f) => el("div", { class: "ipt-sup" }, [
+      el("div", { class: "who" }, [el("strong", { text: f.name }), el("span", { class: "sub", text: `${f.documents} facture(s)${f.chantiers ? ` · ${f.chantiers} chantier(s)` : ""}` })]),
+      el("div", { class: "amount" }, [el("strong", { text: money(f.ht) }), el("span", { class: "sub", text: "facturé HT" })]),
+      el("div", { class: `left ${f.late ? "bad" : f.toPay ? "warn" : "ok"}` }, f.toPay
+        ? [el("strong", { text: money(f.toPay) }), el("span", { class: "sub", text: !f.late ? "reste à payer TTC" : f.late >= f.toPay ? "TTC, en retard" : `TTC, dont ${money(f.late)} en retard` })]
+        : [el("strong", { text: "Tout payé" }), el("span", { class: "sub", text: `${money(f.paid)} TTC` })]),
+    ]));
+    return [
+      iptSummaryTools(data, "fournisseurs", reload),
+      el("p", { class: "muted small ipt-help", text: "Factures d'achat par fournisseur et sous-traitant, du plus gros au plus petit : utile pour négocier les remises de fin d'année." }),
+      rows.length ? el("div", { class: "ipt-sups" }, rows) : empty("Aucune facture d'achat."),
+    ];
   }
 
   views.payments = async () => {
@@ -354,7 +467,7 @@
         el("td", {}, [step.label, el("span", { class: "sub", text: `${step.percent} % · ${step.source}${step.invoiced ? " · facture envoyée" : ""}` })]),
         el("td", { class: "nowrap", text: step.dueOn ? dateFr(step.dueOn) : "À fixer" }),
         el("td", { class: "num", text: money(step.amount) }),
-        el("td", {}, step.status === "paid" ? badge("ok", `Encaissée le ${dateFr(step.paidOn)}`)
+        el("td", {}, step.status === "paid" ? badge("ok", `Encaissée le ${dateFr(step.paidOn)}${step.paidVia === "ipaidthat" ? " · iPaidThat" : ""}`, step.paidVia === "ipaidthat" ? "Règlement vu dans iPaidThat (rapprochement bancaire)" : null)
           : step.toInvoice ? badge("warn", step.reception ? "À facturer · PV de réception signé" : `À facturer · palier ${step.progressAt} % atteint`)
           : step.status === "late" ? badge("bad", `En retard · ${step.lateDays} j`) : badge("info", "À encaisser")),
         el("td", { class: "actions" }, step.status === "paid"
@@ -430,7 +543,7 @@
       statsBox,
       el("div", { class: "toolbar pay-toolbar" }, [tabsBar, chantierField, el("button", { class: "secondary", type: "button", text: "Relances", onclick: () => remindersSheet().catch(fail) })]),
       body,
-      el("p", { class: "muted small", text: "Les saisies de cette page restent manuelles. L'onglet iPaidThat montre en lecture seule les factures et règlements de la comptabilité, à rattacher aux chantiers." }),
+      el("p", { class: "muted small", text: "Rien n'est jamais écrit dans iPaidThat : Nova lit ses factures et règlements. Une facture ST ou une échéance client rattachée passe en payée quand iPaidThat la voit réglée (mention « iPaidThat ») ; le reste se saisit ici." }),
     ]));
     await reload();
   };
