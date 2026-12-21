@@ -441,6 +441,7 @@
     const tabs = [
       ["avancement", "Avancement", d.claims?.length || 0],
       ["planning", "Planning", 0],
+      ["materiel", "Matériel", materialToReceive(d)],
       ["visites", "Visites", d.visits],
       ["reception", "Réception", d.reception ? (d.reception.declared + (d.reception.toQualify || 0)) || d.reception.open : 0],
       ["plans", "Plans", 0],
@@ -449,7 +450,7 @@
       ["documents", "Docs", d.documents.length + (d.signatures?.total || 0)],
     ];
     const base = `#chantier/${encodeURIComponent(d.project.id)}`;
-    const content = { avancement: lotsView, planning: planningView, visites: visitsView, reception: receptionView, plans: plansView, messages: messagesView, photos: photosView, documents: documentsView }[tab] || lotsView;
+    const content = { avancement: lotsView, planning: planningView, materiel: materialView, visites: visitsView, reception: receptionView, plans: plansView, messages: messagesView, photos: photosView, documents: documentsView }[tab] || lotsView;
     document.querySelectorAll(".tr-fab[data-rec]").forEach((node) => node.remove());
     fill(root,
       h("header", { class: "tr-head" }, [
@@ -483,7 +484,7 @@
       d.canWrite && tab === "visites" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Commencer une visite", onclick: newVisit }, [h("span", { "aria-hidden": "true", text: "+" }), "Visite"]) : null,
       d.canWrite && tab === "plans" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter un plan", onclick: planSheet }, [h("span", { "aria-hidden": "true", text: "+" }), "Plan"]) : null,
       d.canWrite && tab === "documents" ? h("button", { class: "tr-fab", type: "button", "aria-label": "Faire signer un document", onclick: () => (sigData ? signSheet() : toast("Chargement des documents…")) }, [h("span", { "aria-hidden": "true", text: "+" }), "Faire signer"]) : null,
-      d.canWrite && !["planning", "visites", "messages", "reception", "documents", "plans"].includes(tab) && !(tab === "photos" && pick.on) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
+      d.canWrite && !["planning", "materiel", "visites", "messages", "reception", "documents", "plans"].includes(tab) && !(tab === "photos" && pick.on) ? h("button", { class: "tr-fab", type: "button", "aria-label": "Ajouter une photo", onclick: () => photoSheet() }, [h("span", { "aria-hidden": "true", text: "+" }), "Photo"]) : null,
     );
     // Onglet actif toujours visible sur téléphone (la barre défile à l'horizontale).
     const nav = root.querySelector(".tr-tabs");
@@ -527,6 +528,114 @@
         ...(d.claims || []).filter((claim) => claim.lotId === lot.id).map((claim) => claimBlock(claim, d.canWrite)),
       ]);
     }));
+  }
+
+  // ---------- Matériel (cahier Nova Prod : « matériel livré ? ») ----------
+  // Commander reste au bureau (Suivi commande). Ici, le chargé de projet note ce qui est arrivé sur le chantier ;
+  // le bureau le voit à côté de la ligne et la passe en « Reçu » d'un clic. Rien n'est réécrit côté bureau.
+  const AWAITED = new Set(["ordered", "late", "to_order"]);
+  const allMaterial = (d) => [...(d.lots || []).flatMap((lot) => (lot.material || []).map((order) => ({ order, lotName: lot.name }))), ...(d.otherMaterial || []).map((order) => ({ order, lotName: null }))];
+  // Pastille de l'onglet : commandes passées pas encore reçues (« À commander » n'attend rien du chantier).
+  const materialToReceive = (d) => allMaterial(d).filter(({ order }) => (order.state === "ordered" || order.state === "late")
+    && !pendingFor("delivery", (item) => item.meta.orderId === order.id).length).length;
+
+  function materialRow(order, d) {
+    const waiting = pendingFor("delivery", (item) => item.meta.orderId === order.id)[0];
+    const detail = [order.supplier, [order.quantity, order.unit].filter(Boolean).join(" "), order.reference && `Réf. ${order.reference}`].filter(Boolean).join(" · ");
+    const tone = waiting ? "pending" : order.state;
+    const stateText = waiting ? (waiting.status === "error" ? `Refusé : ${waiting.error}` : "Reçu · en attente d'envoi") : order.stateLabel;
+    return h("li", { class: `tr-mat ${tone}` }, [
+      h("div", { class: "tr-mat-main" }, [
+        h("strong", { text: order.label }),
+        detail ? h("span", { class: "tr-mat-sub", text: detail }) : null,
+        h("span", { class: `tr-mat-state ${tone}`, text: stateText }),
+        order.terrain ? h("span", { class: "tr-mat-sub", text: [order.terrain.by && `Noté par ${order.terrain.by}`, order.terrain.note].filter(Boolean).join(" · ") }) : null,
+      ]),
+      h("div", { class: "tr-mat-actions" }, [
+        order.terrain?.photoUrl ? h("button", {
+          type: "button", class: "tr-mat-thumb", style: { backgroundImage: `url("${order.terrain.photoUrl}")` }, "aria-label": `Photo de la livraison : ${order.label}`,
+          onclick: () => viewer({ url: order.terrain.photoUrl, caption: `Livraison : ${order.label}`, by: order.terrain.by, at: order.terrain.at, note: order.terrain.note }),
+        }) : null,
+        d.canWrite && !waiting && AWAITED.has(order.state) ? h("button", { type: "button", class: "tr-btn small primary", text: "Reçu", "aria-label": `Noter reçu : ${order.label}`, onclick: () => receiveSheet(order) }) : null,
+        d.canWrite && !waiting && order.state === "site" ? h("button", { type: "button", class: "tr-link", text: "Annuler", "aria-label": `Annuler la réception : ${order.label}`, onclick: () => cancelReceiveSheet(order) }) : null,
+      ]),
+    ]);
+  }
+
+  function materialGroup(title, orders, d) {
+    const awaited = orders.filter((order) => order.state !== "received" && order.state !== "site");
+    const done = orders.filter((order) => order.state === "received" || order.state === "site");
+    return h("section", { class: "tr-mat-group" }, [
+      h("h2", { class: "tr-section-title" }, [title, h("small", { text: ` · ${done.length}/${orders.length} reçu${done.length > 1 ? "s" : ""}` })]),
+      awaited.length ? h("ol", { class: "tr-mat-list" }, awaited.map((order) => materialRow(order, d))) : null,
+      done.length ? h("details", { class: "tr-mat-done", open: awaited.length ? null : "" }, [
+        h("summary", { text: `${done.length} reçu${done.length > 1 ? "s" : ""}` }),
+        h("ol", { class: "tr-mat-list" }, done.map((order) => materialRow(order, d))),
+      ]) : null,
+    ]);
+  }
+
+  function materialView(d) {
+    const groups = (d.lots || []).filter((lot) => (lot.material || []).length).map((lot) => materialGroup(lot.name, lot.material, d));
+    if ((d.otherMaterial || []).length) groups.push(materialGroup("Autres commandes", d.otherMaterial, d));
+    if (!groups.length) {
+      return h("div", { class: "tr-empty-block" }, [
+        h("strong", { text: "Aucune commande sur ce chantier" }),
+        h("p", { text: "Les commandes se saisissent au bureau, dans Suivi commande. Elles apparaissent ici, lot par lot, pour noter ce qui arrive sur le chantier." }),
+      ]);
+    }
+    return [
+      h("p", { class: "tr-mat-lead", text: d.canWrite
+        ? "Touchez « Reçu » quand le matériel est sur le chantier. Le bureau le voit tout de suite dans Suivi commande."
+        : "Matériel du chantier, tel que suivi au bureau et noté sur le chantier." }),
+      ...groups,
+    ];
+  }
+
+  function receiveSheet(order) {
+    const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+    const date = h("input", { type: "date", value: today, max: today, required: true });
+    const photo = photoField("Photo du bon de livraison", { required: false });
+    const note = h("textarea", { rows: 2, maxlength: 500, placeholder: "Facultatif : livré incomplet, 2 plaques cassées…" });
+    sheet({
+      title: `Reçu : ${order.label}`,
+      intro: [order.supplier, [order.quantity, order.unit].filter(Boolean).join(" ")].filter(Boolean).join(" · ") || "Matériel arrivé sur le chantier.",
+      body: [
+        h("label", { class: "tr-field" }, [h("span", { text: "Reçu le" }), date]),
+        photo.node,
+        h("label", { class: "tr-field" }, [h("span", { text: "Commentaire" }), note]),
+      ],
+      submitLabel: "Noter reçu",
+      onSubmit: async () => {
+        if (!date.value) throw new Error("Indiquez la date de réception.");
+        if (date.value > today) throw new Error("La date ne peut pas être dans le futur.");
+        const sent = await submit({
+          kind: "delivery", label: `Reçu : ${order.label}`,
+          url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/materiel/${encodeURIComponent(order.id)}/recu`,
+          body: { receivedOn: date.value, note: note.value, photo: photo.value || undefined },
+          meta: { orderId: order.id, photo: photo.value?.dataUrl || null },
+        });
+        if (sent.queued) return drawDetail("materiel");
+        toast(`${order.label} : reçu sur le chantier`);
+        await renderDetail(current.project.id, "materiel");
+      },
+    });
+  }
+
+  function cancelReceiveSheet(order) {
+    const reason = h("input", { type: "text", maxlength: 300, required: true, placeholder: "Touché par erreur, mauvaise commande…" });
+    sheet({
+      title: `Annuler la réception : ${order.label}`,
+      intro: "La ligne repasse « à recevoir ». La saisie annulée reste dans l'historique.",
+      body: [h("label", { class: "tr-field" }, [h("span", { text: "Motif" }), reason])],
+      submitLabel: "Annuler la réception",
+      onSubmit: async () => {
+        if (!reason.value.trim()) throw new Error("Indiquez le motif.");
+        await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/materiel/${encodeURIComponent(order.id)}/annuler`, { method: "POST", body: { reason: reason.value } });
+        toast("Réception annulée");
+        await renderDetail(current.project.id, "materiel");
+      },
+    });
   }
 
   function photosView(d) {
@@ -3381,7 +3490,7 @@
     const keepScroll = options?.keepScroll === true;
     const scrollY = window.scrollY;
     document.querySelectorAll(".tr-fab[data-rec]").forEach((node) => node.remove());
-    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|visites|reception|plans|messages|photos|documents))?$/);
+    const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|materiel|visites|reception|plans|messages|photos|documents))?$/);
     const visit = location.hash.match(/^#chantier\/([^/]+)\/visites\/(\d+|local-[0-9a-f-]{36})$/);
     net.cachedAt = null;
     drawNetBar();
