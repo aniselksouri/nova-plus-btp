@@ -12,7 +12,7 @@
   const view = document.getElementById("view");
   // « ?onglet=messages » : ouverture depuis l'e-mail de notification, directement sur le fil (marqué lu).
   const START_TAB = new URLSearchParams(location.search).get("onglet") === "messages" ? "messages" : null;
-  const state = { data: null, tab: START_TAB, replyTo: null, photo: null, draft: "" };
+  const state = { data: null, tab: START_TAB, replyTo: null, photo: null, voice: null, draft: "" };
 
   function h(tag, attrs = {}, children = []) {
     const node = document.createElement(tag);
@@ -469,53 +469,184 @@
   }
 
   function bubble(m) {
-    return h("li", { class: `iv-msg ${m.mine ? "mine" : ""}`, id: `m-${m.id}` }, [
-      h("div", { class: "iv-msg-head" }, [h("strong", { text: m.mine ? "Vous" : m.author }), h("span", { text: timeFr(m.at) })]),
-      m.replyTo ? h("p", { class: "iv-quote" }, [h("strong", { text: m.replyTo.author }), ` ${m.replyTo.body || "Photo"}`]) : null,
+    return h("li", { class: `iv-msg ${m.mine ? "mine" : ""}${m.forMe ? " for-me" : ""}`, id: `m-${m.id}` }, [
+      h("div", { class: "iv-msg-head" }, [h("strong", { text: m.mine ? "Vous" : m.author }), h("span", { text: timeFr(m.at) }), m.forMe ? h("span", { class: "iv-for-me", text: "Pour vous" }) : null]),
+      m.replyTo ? h("p", { class: "iv-quote" }, [h("strong", { text: m.replyTo.author }), ` ${m.replyTo.body || (m.replyTo.hasAudio ? "Message vocal" : "Photo")}`]) : null,
       m.photo ? h("button", { type: "button", class: "iv-msg-photo", onclick: () => viewer({ url: m.photo.url, lotName: m.photo.lotName, at: m.at, caption: m.body }) }, h("img", { src: m.photo.url, alt: "Photo jointe", loading: "lazy" })) : null,
-      m.body ? h("p", { class: "iv-msg-body", text: m.body }) : null,
+      m.audio ? voicePlayer(m.audio) : null,
+      m.body ? h("p", { class: "iv-msg-body" }, withMentions(m.body, m.mentions)) : null,
       m.mine ? null : h("button", { type: "button", class: "iv-link", text: "Répondre", onclick: () => ((state.replyTo = m), draw(), document.querySelector(".iv-composer textarea")?.focus()) }),
     ]);
+  }
+
+  function withMentions(body, names = []) {
+    const list = names.filter(Boolean).sort((a, b) => b.length - a.length);
+    if (!list.length) return body;
+    const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const parts = [];
+    let last = 0;
+    for (const match of body.matchAll(new RegExp(`@(${list.map(escape).join("|")})`, "g"))) {
+      parts.push(body.slice(last, match.index), h("span", { class: "iv-mention", text: match[0] }));
+      last = match.index + match[0].length;
+    }
+    parts.push(body.slice(last));
+    return parts;
+  }
+
+  // ---------- Vocal : lecture et enregistrement ----------
+  const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+  const VOICE_MAX = 180;
+  let playing = null;
+  function voicePlayer(audio, { local = false } = {}) {
+    const total = Number(audio.seconds) || 0;
+    const bar = h("span", { class: "iv-voice-fill" });
+    const time = h("span", { class: "iv-voice-time", text: clock(total) });
+    const button = h("button", { type: "button", class: "iv-voice-play", "aria-label": "Écouter le vocal" });
+    const box = h("div", { class: "iv-voice", "data-state": "idle" }, [button, h("span", { class: "iv-voice-track", "aria-hidden": "true" }, bar), time]);
+    let player = null;
+    button.addEventListener("click", async () => {
+      try {
+        if (!player) {
+          box.dataset.state = "load";
+          let src = audio.url;
+          if (!local) {
+            const response = await fetch(audio.url);
+            if (!response.ok) throw new Error("introuvable");
+            src = URL.createObjectURL(await response.blob());
+          }
+          player = new Audio(src);
+          player.addEventListener("timeupdate", () => {
+            const length = Number.isFinite(player.duration) && player.duration > 0 ? player.duration : total;
+            bar.style.width = `${length ? Math.min(100, (player.currentTime / length) * 100) : 0}%`;
+            time.textContent = clock(player.currentTime);
+          });
+          player.addEventListener("ended", () => { box.dataset.state = "idle"; bar.style.width = "0%"; time.textContent = clock(total); });
+          player.addEventListener("pause", () => { if (!player.ended) box.dataset.state = "pause"; });
+        }
+        if (!player.paused) return player.pause();
+        if (playing && playing !== player) playing.pause();
+        playing = player;
+        await player.play();
+        box.dataset.state = "play";
+      } catch {
+        box.dataset.state = "idle";
+        toast("Lecture impossible : vérifiez le réseau puis réessayez.", "error");
+      }
+    });
+    return box;
+  }
+
+  const rec = { state: "idle", recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, cancelled: false };
+  const voiceSupported = () => Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+  const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  async function startRecording() {
+    if (!voiceSupported()) return toast("Les messages vocaux ne sont pas possibles sur ce navigateur.", "error");
+    if (rec.state !== "idle") return;
+    rec.state = "asking";
+    try {
+      rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch {
+      rec.state = "idle";
+      return toast("Micro refusé : autorisez le micro pour cette page dans les réglages du téléphone.", "error");
+    }
+    const mime = ["audio/mp4", "audio/mp4;codecs=mp4a.40.2", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((type) => MediaRecorder.isTypeSupported?.(type)) || "";
+    try {
+      rec.recorder = new MediaRecorder(rec.stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+    } catch {
+      rec.recorder = new MediaRecorder(rec.stream);
+    }
+    Object.assign(rec, { chunks: [], cancelled: false, startedAt: Date.now(), state: "recording" });
+    rec.recorder.addEventListener("dataavailable", (event) => { if (event.data?.size) rec.chunks.push(event.data); });
+    rec.recorder.addEventListener("stop", async () => {
+      clearInterval(rec.timer);
+      rec.stream?.getTracks().forEach((track) => track.stop());
+      const seconds = (Date.now() - rec.startedAt) / 1000;
+      const blob = new Blob(rec.chunks, { type: String(rec.recorder.mimeType || mime || "audio/mp4").replace(/^video\//, "audio/") });
+      const cancelled = rec.cancelled;
+      Object.assign(rec, { state: "idle", recorder: null, stream: null, chunks: [] });
+      if (!cancelled) {
+        if (seconds < 1 || blob.size < 200) toast("Vocal trop court : appuyez, parlez, puis appuyez sur Terminer.", "error");
+        else state.voice = { dataUrl: await blobToDataUrl(blob), seconds: Math.max(1, Math.round(seconds)), url: URL.createObjectURL(blob) };
+      }
+      draw();
+    });
+    rec.recorder.start(1000);
+    rec.timer = setInterval(() => {
+      const elapsed = (Date.now() - rec.startedAt) / 1000;
+      const node = document.querySelector(".iv-rec-time");
+      if (node) node.textContent = `${clock(elapsed)} / ${clock(VOICE_MAX)}`;
+      if (elapsed >= VOICE_MAX) stopRecording();
+    }, 250);
+    draw();
+  }
+  function stopRecording(cancel = false) {
+    if (rec.state !== "recording" || !rec.recorder) return;
+    rec.cancelled = cancel;
+    try { rec.recorder.stop(); } catch { /* déjà arrêté */ }
   }
 
   function composer() {
     const textarea = h("textarea", { rows: 1, maxlength: 4000, placeholder: "Votre message…", "aria-label": "Message" });
     textarea.value = state.draft;
+    const send = h("button", { type: "submit", class: "iv-btn primary iv-send", text: "Envoyer" });
+    const mic = h("button", { type: "button", class: "iv-icon iv-mic", "aria-label": "Enregistrer un vocal", title: "Message vocal", onclick: startRecording }, h("span", { "aria-hidden": "true", text: "🎤" }));
+    const hasContent = () => Boolean(textarea.value.trim() || state.photo || state.voice);
+    const swap = () => { const content = hasContent(); send.hidden = !content && voiceSupported(); mic.hidden = content || !voiceSupported(); };
     textarea.addEventListener("input", () => {
       state.draft = textarea.value;
       textarea.style.height = "auto";
       textarea.style.height = `${Math.min(160, textarea.scrollHeight)}px`;
+      swap();
     });
-    const send = h("button", { type: "submit", class: "iv-btn primary iv-send", text: "Envoyer" });
+    const recording = rec.state === "recording";
     const form = h("form", { class: "iv-composer" }, [
       state.replyTo ? h("div", { class: "iv-replying" }, [
-        h("span", {}, [h("strong", { text: `Réponse à ${state.replyTo.author}` }), ` ${(state.replyTo.body || "Photo").slice(0, 80)}`]),
+        h("span", {}, [h("strong", { text: `Réponse à ${state.replyTo.author}` }), ` ${(state.replyTo.body || (state.replyTo.audio ? "Message vocal" : "Photo")).slice(0, 80)}`]),
         h("button", { type: "button", "aria-label": "Annuler la réponse", text: "×", onclick: () => ((state.replyTo = null), draw()) }),
       ]) : null,
       state.photo ? h("div", { class: "iv-attached" }, [h("img", { src: state.photo.dataUrl, alt: "" }), h("span", { text: "Photo jointe" }), h("button", { type: "button", class: "iv-link", text: "Retirer", onclick: () => ((state.photo = null), draw()) })]) : null,
-      h("div", { class: "iv-compose-row" }, [
-        h("label", { class: "iv-icon", "aria-label": "Joindre une photo" }, [
-          h("input", { type: "file", accept: "image/*", class: "iv-hidden", onchange: async (event) => {
-            try {
-              state.photo = await readPhoto(event.target.files[0]);
-              draw();
-            } catch (failure) {
-              toast(failure.message, "error");
-            }
-          } }),
-          h("span", { "aria-hidden": "true", text: "📷" }),
-        ]),
-        textarea,
-        send,
-      ]),
+      state.voice ? h("div", { class: "iv-attached iv-voice-attached" }, [voicePlayer({ url: state.voice.url, seconds: state.voice.seconds }, { local: true }), h("span", { text: "Vocal prêt" }), h("button", { type: "button", class: "iv-link", text: "Retirer", onclick: () => ((state.voice = null), draw()) })]) : null,
+      recording
+        ? h("div", { class: "iv-rec", role: "status", "aria-label": "Enregistrement en cours" }, [
+            h("span", { class: "iv-rec-dot", "aria-hidden": "true" }),
+            h("span", { class: "iv-rec-time", text: `${clock((Date.now() - rec.startedAt) / 1000)} / ${clock(VOICE_MAX)}` }),
+            h("button", { type: "button", class: "iv-link", text: "Annuler", onclick: () => stopRecording(true) }),
+            h("button", { type: "button", class: "iv-btn primary", text: "Terminer", onclick: () => stopRecording(false) }),
+          ])
+        : h("div", { class: "iv-compose-row" }, [
+            h("label", { class: "iv-icon", "aria-label": "Joindre une photo" }, [
+              h("input", { type: "file", accept: "image/*", class: "iv-hidden", onchange: async (event) => {
+                try {
+                  state.photo = await readPhoto(event.target.files[0]);
+                  draw();
+                } catch (failure) {
+                  toast(failure.message, "error");
+                }
+              } }),
+              h("span", { "aria-hidden": "true", text: "📷" }),
+            ]),
+            textarea,
+            mic,
+            send,
+          ]),
     ]);
+    swap();
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (!textarea.value.trim() && !state.photo) return toast("Écrivez un message ou ajoutez une photo.", "error");
+      if (!hasContent()) return toast("Écrivez un message, enregistrez un vocal ou ajoutez une photo.", "error");
       send.disabled = true;
       try {
-        await api("/api/invite/message", { body: textarea.value, replyTo: state.replyTo?.id ?? null, ...(state.photo ? { photo: state.photo } : {}) });
-        Object.assign(state, { replyTo: null, photo: null, draft: "" });
+        await api("/api/invite/message", {
+          body: textarea.value, replyTo: state.replyTo?.id ?? null,
+          ...(state.photo ? { photo: state.photo } : {}),
+          ...(state.voice ? { audio: { dataUrl: state.voice.dataUrl, seconds: state.voice.seconds } } : {}),
+        });
+        Object.assign(state, { replyTo: null, photo: null, voice: null, draft: "" });
         await load({ scroll: true });
       } catch (failure) {
         toast(failure.message, "error");
@@ -527,7 +658,9 @@
 
   // Retour sur la page (téléphone sorti de la poche) : nouvelles dates, nouveaux messages.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && state.data && !document.querySelector(".iv-overlay") && !state.draft && !state.photo) load();
+    // Écran verrouillé pendant un vocal : on garde ce qui a été dit (à réécouter avant envoi).
+    if (document.visibilityState === "hidden") stopRecording(false);
+    if (document.visibilityState === "visible" && state.data && !document.querySelector(".iv-overlay") && !state.draft && !state.photo && !state.voice && rec.state === "idle") load();
   });
   load({ scroll: Boolean(START_TAB) });
 })();
