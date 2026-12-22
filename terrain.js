@@ -405,6 +405,7 @@
         c.status ? h("span", { class: `tr-chip ${c.status === "En cours" ? "live" : ""}`, text: c.status }) : null,
         h("span", { text: `${c.lots} lot${c.lots > 1 ? "s" : ""}` }),
         h("span", { text: c.photos ? `${c.photos} photo${c.photos > 1 ? "s" : ""}` : "Aucune photo" }),
+        c.mentions ? h("span", { class: "tr-chip mention", text: c.mentions > 1 ? `@ ${c.mentions} pour vous` : "@ Pour vous" }) : null,
         c.unread ? h("span", { class: "tr-chip unread", text: `${c.unread} message${c.unread > 1 ? "s" : ""}` }) : null,
         c.todo ? h("span", { class: "tr-chip todo", text: `${c.todo} à traiter` }) : null,
       ]),
@@ -1573,12 +1574,19 @@
     team: { label: "Équipe", who: "Visible par l'entreprise et les sous-traitants" },
     client: { label: "Client", who: "Visible par le client et l'entreprise" },
   };
-  const FILTERS = [["all", "Tout"], ["client", "Client"], ["team", "Équipe"], ["internal", "Interne"], ["tasks", "À faire"]];
-  const msg = { filter: "all", audience: "internal", replyTo: null, photo: null, gallery: null, task: false, draft: "", data: null, box: null, projectId: null };
+  const FILTERS = [["all", "Tout"], ["forme", "Pour moi"], ["client", "Client"], ["team", "Équipe"], ["internal", "Interne"], ["tasks", "À faire"]];
+  const msg = { filter: "all", audience: "internal", replyTo: null, photo: null, gallery: null, voice: null, mentions: [], task: false, draft: "", data: null, box: null, projectId: null };
   const timeFr = (value) => new Date(value).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+  const fold = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const VOICE_MAX = 180; // 3 minutes par vocal
+  const freshDraft = () => ({ replyTo: null, photo: null, gallery: null, voice: null, mentions: [], task: false, draft: "" });
 
   function messagesView(d) {
-    if (msg.projectId !== d.project.id) Object.assign(msg, { filter: "all", audience: "internal", replyTo: null, photo: null, gallery: null, task: false, draft: "", projectId: d.project.id });
+    if (msg.projectId !== d.project.id) {
+      stopRecording(true);
+      Object.assign(msg, { filter: "all", audience: "internal", ...freshDraft(), projectId: d.project.id });
+    }
     msg.box = h("div", { class: "tr-thread-wrap" }, h("p", { class: "tr-loading", text: "Chargement du fil…" }));
     loadMessages(true);
     return msg.box;
@@ -1595,7 +1603,7 @@
     } catch (failure) {
       if (!(failure instanceof NoNetwork)) return fill(msg.box, h("p", { class: "tr-empty", text: failure.message }));
       // Fil jamais ouvert sur ce téléphone : on peut tout de même écrire, le message partira avec le réseau.
-      msg.data = { messages: [], truncated: false, canPost: Boolean(current.canWrite), me: null, unavailable: true };
+      msg.data = { messages: [], truncated: false, canPost: Boolean(current.canWrite), me: null, people: [], forMe: 0, unavailable: true };
       drawMessages();
     }
   }
@@ -1603,26 +1611,34 @@
   function drawMessages() {
     const { messages, truncated } = msg.data;
     const openTasks = messages.filter((m) => m.task && !m.task.done).length;
-    const shown = messages.filter((m) => msg.filter === "all" || (msg.filter === "tasks" ? m.task && !m.task.done : m.audience === msg.filter));
+    const keep = {
+      all: () => true,
+      forme: (m) => m.forMe,
+      tasks: (m) => m.task && !m.task.done,
+    }[msg.filter] || ((m) => m.audience === msg.filter);
+    const shown = messages.filter(keep);
     const days = [];
     for (const m of shown) {
       const key = dayKey(m.at);
       if (!days.length || days[days.length - 1].key !== key) days.push({ key, items: [] });
       days[days.length - 1].items.push(m);
     }
+    const counts = { tasks: openTasks, forme: msg.data.forMe || 0 };
+    const emptyText = {
+      all: ["Aucun message", "Le fil du chantier : une info à l'équipe, une réponse au client, une note interne. Choisissez qui voit chaque message."],
+      forme: ["Rien pour vous", "Les messages où l'on vous mentionne (@) apparaissent ici."],
+      tasks: ["Rien à faire", "Changez de filtre pour voir les autres messages."],
+    }[msg.filter] || [`Aucun message ${AUDIENCE[msg.filter].label.toLowerCase()}`, "Changez de filtre pour voir les autres messages."];
     fill(msg.box,
       h("div", { class: "tr-filters", role: "group", "aria-label": "Filtrer le fil" }, FILTERS.map(([key, label]) => h("button", {
-        type: "button", class: "tr-filter", "aria-pressed": String(msg.filter === key),
+        type: "button", class: `tr-filter${key === "forme" && counts.forme ? " hot" : ""}`, "aria-pressed": String(msg.filter === key),
         onclick: () => ((msg.filter = key), drawMessages()),
-      }, [label, key === "tasks" && openTasks ? h("span", { text: String(openTasks) }) : null]))),
+      }, [label, counts[key] ? h("span", { text: String(counts[key]) }) : null]))),
       truncated ? h("p", { class: "tr-field-hint", text: "Seuls les 300 derniers messages sont affichés." }) : null,
       msg.data.unavailable ? h("p", { class: "tr-field-hint", text: "Pas de réseau : le fil n'a pas encore été ouvert sur ce téléphone. Vous pouvez écrire, le message partira au retour du réseau." }) : null,
       shown.length
         ? h("ol", { class: "tr-thread" }, days.map((day) => [h("li", { class: "tr-thread-day", text: day.key }), ...day.items.map(bubble)]))
-        : h("div", { class: "tr-empty-block" }, [
-            h("strong", { text: msg.filter === "all" ? "Aucun message" : msg.filter === "tasks" ? "Rien à faire" : `Aucun message ${AUDIENCE[msg.filter].label.toLowerCase()}` }),
-            h("p", { text: msg.filter === "all" ? "Le fil du chantier : une info à l'équipe, une réponse au client, une note interne. Choisissez qui voit chaque message." : "Changez de filtre pour voir les autres messages." }),
-          ]),
+        : h("div", { class: "tr-empty-block" }, [h("strong", { text: emptyText[0] }), h("p", { text: emptyText[1] })]),
       pendingFor("message").length ? h("ol", { class: "tr-thread" }, pendingFor("message").map((item) => h("li", { class: `tr-msg mine pending ${item.body.audience}` }, [
         h("div", { class: "tr-msg-head" }, [
           h("strong", { text: "Vous" }),
@@ -1630,6 +1646,7 @@
           h("span", { class: `tr-aud ${item.body.audience}`, text: AUDIENCE[item.body.audience].label }),
         ]),
         item.meta.photo ? h("span", { class: "tr-msg-photo", style: { backgroundImage: `url("${item.meta.photo}")` }, "aria-hidden": "true" }) : null,
+        item.body.audio ? h("p", { class: "tr-voice-wait", text: `Vocal · ${clock(item.body.audio.seconds)}` }) : null,
         item.body.body ? h("p", { class: "tr-msg-body", text: item.body.body }) : null,
         h("p", { class: "tr-msg-wait", text: item.status === "error" ? `Refusé : ${item.error}` : "En attente d'envoi" }),
       ]))) : null,
@@ -1637,23 +1654,91 @@
     );
   }
 
+  // Texte du message avec les @mentions mises en évidence (la vôtre plus fort).
+  function bodyWithMentions(body, mentions) {
+    const names = (mentions || []).filter((p) => p.name).sort((a, b) => b.name.length - a.name.length);
+    if (!names.length) return body;
+    const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`@(${names.map((p) => escape(p.name)).join("|")})`, "g");
+    const out = [];
+    let last = 0;
+    for (const match of body.matchAll(pattern)) {
+      out.push(body.slice(last, match.index));
+      const person = names.find((p) => p.name === match[1]);
+      out.push(h("span", { class: `tr-mention${person.key === msg.data.meKey ? " me" : ""}`, text: match[0] }));
+      last = match.index + match[0].length;
+    }
+    out.push(body.slice(last));
+    return out;
+  }
+
+  // ---------- Lecteur de vocal ----------
+  // Le fichier est lu en entier puis joué depuis la mémoire : fiable sur iPhone comme sur Android.
+  let playing = null;
+  function voicePlayer(audio, { local = false } = {}) {
+    const total = Number(audio.seconds) || 0;
+    const bar = h("span", { class: "tr-voice-fill" });
+    const time = h("span", { class: "tr-voice-time", text: clock(total) });
+    const button = h("button", { type: "button", class: "tr-voice-play", "aria-label": "Écouter le vocal" });
+    const box = h("div", { class: "tr-voice" }, [button, h("span", { class: "tr-voice-track", "aria-hidden": "true" }, bar), time]);
+    let player = null;
+    const setState = (state) => { box.dataset.state = state; button.setAttribute("aria-label", state === "play" ? "Mettre en pause" : "Écouter le vocal"); };
+    setState("idle");
+    async function ensure() {
+      if (player) return player;
+      setState("load");
+      let src = audio.url;
+      if (!local) {
+        const response = await fetch(audio.url, { credentials: "same-origin" });
+        if (!response.ok) throw new Error("Vocal introuvable.");
+        src = URL.createObjectURL(await response.blob());
+      }
+      player = new Audio(src);
+      player.addEventListener("timeupdate", () => {
+        const length = Number.isFinite(player.duration) && player.duration > 0 ? player.duration : total;
+        bar.style.width = `${length ? Math.min(100, (player.currentTime / length) * 100) : 0}%`;
+        time.textContent = clock(player.currentTime);
+      });
+      player.addEventListener("ended", () => { setState("idle"); bar.style.width = "0%"; time.textContent = clock(total); });
+      player.addEventListener("pause", () => { if (!player.ended) setState("pause"); });
+      return player;
+    }
+    button.addEventListener("click", async () => {
+      try {
+        const p = await ensure();
+        if (!p.paused) return p.pause();
+        if (playing && playing !== p) playing.pause();
+        playing = p;
+        await p.play();
+        setState("play");
+      } catch (failure) {
+        setState("idle");
+        toast(failure instanceof TypeError ? "Pas de réseau : le vocal sera lisible au retour du réseau." : "Lecture impossible sur cet appareil.", "error");
+      }
+    });
+    return box;
+  }
+
   function bubble(m) {
     const mine = m.authorId === msg.data.me;
-    return h("li", { class: `tr-msg ${mine ? "mine" : ""} ${m.audience}`, id: `msg-${m.id}` }, [
+    const forWho = (m.mentions || []).map((p) => (p.key === msg.data.meKey ? "vous" : p.name));
+    return h("li", { class: `tr-msg ${mine ? "mine" : ""} ${m.audience}${m.forMe ? " for-me" : ""}`, id: `msg-${m.id}` }, [
       h("div", { class: "tr-msg-head" }, [
         h("strong", { text: mine ? "Vous" : m.author || "Nova+" }),
         m.guest ? h("span", { class: "tr-guest", text: m.guest === "st" ? "ST · lien" : "Client · lien" }) : null,
         h("span", { text: timeFr(m.at) }),
         h("span", { class: `tr-aud ${m.audience}`, text: AUDIENCE[m.audience].label }),
+        m.newForMe ? h("span", { class: "tr-for-me", text: "Pour vous" }) : null,
       ]),
       m.replyTo ? h("a", { class: "tr-msg-quote", href: `#msg-${m.replyTo.id}`, onclick: (event) => { event.preventDefault(); document.getElementById(`msg-${m.replyTo.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); } }, [
-        h("strong", { text: m.replyTo.author || "Message" }), ` ${m.replyTo.body || (m.replyTo.hasPhoto ? "Photo" : "")}`,
+        h("strong", { text: m.replyTo.author || "Message" }), ` ${m.replyTo.body || (m.replyTo.hasAudio ? "Message vocal" : m.replyTo.hasPhoto ? "Photo" : "")}`,
       ]) : null,
       m.photo ? h("button", { type: "button", class: "tr-msg-photo", style: { backgroundImage: `url("${m.photo.url}")` }, "aria-label": "Voir la photo", onclick: () => viewer({ url: m.photo.url, caption: m.body, lotName: m.photo.lotName, by: m.author, at: m.at, internal: m.photo.internal }) }) : null,
-      m.body ? h("p", { class: "tr-msg-body", text: m.body }) : null,
+      m.audio ? voicePlayer(m.audio) : null,
+      m.body ? h("p", { class: "tr-msg-body" }, bodyWithMentions(m.body, m.mentions)) : null,
       m.task ? h("label", { class: `tr-msg-task ${m.task.done ? "done" : ""}` }, [
         h("input", { type: "checkbox", checked: m.task.done, onchange: (event) => toggleTask(m, event.target.checked) }),
-        h("span", { text: m.task.done ? `Fait${m.task.doneBy ? ` par ${m.task.doneBy}` : ""} · ${dateFr(m.task.doneAt, true)}` : "À faire" }),
+        h("span", { text: m.task.done ? `Fait${m.task.doneBy ? ` par ${m.task.doneBy}` : ""} · ${dateFr(m.task.doneAt, true)}` : forWho.length ? `À faire · pour ${forWho.join(", ")}` : "À faire" }),
       ]) : null,
       msg.data.canPost ? h("button", { type: "button", class: "tr-link", text: "Répondre", onclick: () => startReply(m) }) : null,
     ]);
@@ -1662,7 +1747,8 @@
   async function toggleTask(m, done) {
     try {
       const fresh = await api(`/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/messages/${m.id}/tache`, { method: "POST", body: { done } });
-      Object.assign(m, fresh);
+      Object.assign(m, fresh, { forMe: m.forMe, newForMe: m.newForMe });
+      msg.data.forMe = msg.data.messages.filter((x) => x.forMe && x.authorId !== msg.data.me && (x.newForMe || (x.task && !x.task.done))).length;
       drawMessages();
       toast(done ? "Tâche faite." : "Tâche rouverte.");
     } catch (failure) {
@@ -1679,22 +1765,146 @@
     document.querySelector(".tr-composer textarea")?.focus();
   }
 
+  // ---------- Enregistreur de vocal ----------
+  // Un appui pour commencer, un appui pour terminer ; on réécoute avant d'envoyer. 3 minutes au plus.
+  const rec = { state: "idle", recorder: null, stream: null, chunks: [], startedAt: 0, timer: null, cancelled: false };
+  const voiceSupported = () => Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+  // Quitter le fil coupe le micro (jamais d'enregistrement qui continue en arrière-plan).
+  window.addEventListener("hashchange", () => { if (!/\/messages$/.test(location.hash)) stopRecording(true); });
+  function pickMime() {
+    const list = ["audio/mp4", "audio/mp4;codecs=mp4a.40.2", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+    return list.find((type) => MediaRecorder.isTypeSupported?.(type)) || "";
+  }
+  const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+
+  async function startRecording() {
+    if (!voiceSupported()) return toast("Les messages vocaux ne sont pas possibles sur ce navigateur.", "error");
+    if (rec.state !== "idle") return;
+    rec.state = "asking";
+    try {
+      rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch {
+      rec.state = "idle";
+      return toast("Micro refusé : autorisez le micro pour Nova+ dans les réglages du téléphone.", "error");
+    }
+    const mime = pickMime();
+    try {
+      rec.recorder = new MediaRecorder(rec.stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+    } catch {
+      rec.recorder = new MediaRecorder(rec.stream);
+    }
+    Object.assign(rec, { chunks: [], cancelled: false, startedAt: Date.now(), state: "recording" });
+    rec.recorder.addEventListener("dataavailable", (event) => { if (event.data?.size) rec.chunks.push(event.data); });
+    rec.recorder.addEventListener("stop", async () => {
+      clearInterval(rec.timer);
+      rec.stream?.getTracks().forEach((track) => track.stop());
+      const seconds = (Date.now() - rec.startedAt) / 1000;
+      const type = String(rec.recorder.mimeType || mime || "audio/mp4").replace(/^video\//, "audio/");
+      const blob = new Blob(rec.chunks, { type });
+      const cancelled = rec.cancelled;
+      Object.assign(rec, { state: "idle", recorder: null, stream: null, chunks: [] });
+      if (!cancelled) {
+        if (seconds < 1 || blob.size < 200) toast("Vocal trop court : appuyez, parlez, puis appuyez sur Terminer.", "error");
+        else msg.voice = { dataUrl: await blobToDataUrl(blob), seconds: Math.max(1, Math.round(seconds)), url: URL.createObjectURL(blob) };
+      }
+      if (msg.box?.isConnected) drawMessages();
+    });
+    rec.recorder.start(1000);
+    rec.timer = setInterval(() => {
+      const elapsed = (Date.now() - rec.startedAt) / 1000;
+      const clockNode = document.querySelector(".tr-rec-time");
+      if (clockNode) clockNode.textContent = `${clock(elapsed)} / ${clock(VOICE_MAX)}`;
+      if (elapsed >= VOICE_MAX) stopRecording();
+    }, 250);
+    drawMessages();
+  }
+
+  function stopRecording(cancel = false) {
+    if (rec.state !== "recording" || !rec.recorder) return;
+    rec.cancelled = cancel;
+    try { rec.recorder.stop(); } catch { /* déjà arrêté */ }
+  }
+
+  // ---------- @mentions ----------
+  // Seulement les personnes qui voient le message : l'équipe partout, le ST dans « Équipe », le client dans « Client ».
+  const mentionable = () => (msg.data.people || []).filter((p) => p.key !== msg.data.meKey && p.audiences.includes(msg.audience));
+  const personLabel = (p) => (p.kind === "st" ? "Sous-traitant" : p.kind === "client" ? "Client" : { admin: "Direction", conducteur_travaux: "Chargé de projet", secretariat: "Secrétariat", comptabilite: "Comptabilité", direction_commerciale: "Direction commerciale" }[p.role] || "Équipe");
+
   function composer() {
     const parent = msg.replyTo;
     const allowed = parent ? (parent.audience === "internal" ? ["internal"] : [parent.audience, "internal"]) : ["internal", "team", "client"];
     if (!allowed.includes(msg.audience)) msg.audience = allowed[0];
+    const recording = rec.state === "recording";
     const textarea = h("textarea", { rows: 1, maxlength: 4000, placeholder: `Message ${AUDIENCE[msg.audience].label.toLowerCase()}…`, "aria-label": "Message" });
     textarea.value = msg.draft;
-    textarea.addEventListener("input", () => {
-      msg.draft = textarea.value;
+    const suggest = h("ul", { class: "tr-mention-list", role: "listbox", hidden: true, "aria-label": "Personnes à mentionner" });
+    const send = h("button", { type: "submit", class: "tr-btn primary tr-send", text: "Envoyer" });
+    const mic = h("button", { type: "button", class: "tr-icon-btn tr-mic", "aria-label": "Enregistrer un vocal", title: "Message vocal", onclick: startRecording }, h("span", { "aria-hidden": "true", text: "🎤" }));
+    const attachment = msg.photo || msg.gallery;
+    const hasContent = () => Boolean(textarea.value.trim() || attachment || msg.voice);
+    // Sans rien à envoyer, le bouton devient le micro (comme dans les messageries habituelles).
+    const swap = () => { const content = hasContent(); send.hidden = !content; mic.hidden = content || !voiceSupported(); if (!content && !voiceSupported()) send.hidden = false; };
+
+    function mentionQuery() {
+      const before = textarea.value.slice(0, textarea.selectionStart ?? textarea.value.length);
+      const match = before.match(/(^|\s)@([^\s@]{0,30}(?: [^\s@]{0,30})?)$/u);
+      return match ? { query: match[2], start: before.length - match[2].length - 1 } : null;
+    }
+    function showSuggestions() {
+      const found = mentionQuery();
+      const list = found ? mentionable().filter((p) => fold(p.name).includes(fold(found.query)) || fold(p.name).split(/\s+/).some((part) => part.startsWith(fold(found.query)))).slice(0, 6) : [];
+      if (!found || !list.length) {
+        suggest.hidden = true;
+        if (found && found.query === "" && !mentionable().length) toast(msg.audience === "internal" ? "Personne d'autre à mentionner dans l'équipe." : "Personne à mentionner dans ce fil.", "warn");
+        return;
+      }
+      fill(suggest, list.map((p) => h("li", {}, h("button", {
+        type: "button", role: "option",
+        onmousedown: (event) => event.preventDefault(),
+        onclick: () => {
+          const end = textarea.selectionStart ?? textarea.value.length;
+          textarea.value = `${textarea.value.slice(0, found.start)}@${p.name} ${textarea.value.slice(end)}`;
+          const caret = found.start + p.name.length + 2;
+          textarea.setSelectionRange(caret, caret);
+          if (!msg.mentions.some((x) => x.key === p.key)) msg.mentions.push(p);
+          msg.draft = textarea.value;
+          suggest.hidden = true;
+          drawChips();
+          swap();
+          grow();
+          textarea.focus();
+        },
+      }, [h("strong", { text: p.name }), h("span", { text: personLabel(p) })]))));
+      suggest.hidden = false;
+    }
+    const chips = h("div", { class: "tr-mention-chips" });
+    function drawChips() {
+      msg.mentions = msg.mentions.filter((p) => textarea.value.includes(`@${p.name}`));
+      fill(chips, msg.mentions.length ? [h("span", { class: "tr-mchip-title", text: "Prévenus :" }), ...msg.mentions.map((p) => h("span", { class: `tr-mchip${p.audiences.includes(msg.audience) ? "" : " bad"}`, text: p.name }))] : null);
+      chips.hidden = !msg.mentions.length;
+    }
+
+    function grow() {
       textarea.style.height = "auto";
       textarea.style.height = `${Math.min(160, textarea.scrollHeight)}px`;
+    }
+    textarea.addEventListener("input", () => {
+      msg.draft = textarea.value;
+      grow();
+      showSuggestions();
+      drawChips();
+      swap();
     });
-    const send = h("button", { type: "submit", class: "tr-btn primary tr-send", text: "Envoyer" });
-    const attachment = msg.photo || msg.gallery;
+    textarea.addEventListener("blur", () => setTimeout(() => (suggest.hidden = true), 150));
+
     const form = h("form", { class: `tr-composer ${msg.audience}` }, [
       parent ? h("div", { class: "tr-composer-reply" }, [
-        h("span", {}, [h("strong", { text: `Réponse à ${parent.authorId === msg.data.me ? "vous" : parent.author || "ce message"}` }), ` ${parent.body.slice(0, 80) || "Photo"}`]),
+        h("span", {}, [h("strong", { text: `Réponse à ${parent.authorId === msg.data.me ? "vous" : parent.author || "ce message"}` }), ` ${parent.body.slice(0, 80) || (parent.audio ? "Message vocal" : "Photo")}`]),
         h("button", { type: "button", class: "tr-notice-close", "aria-label": "Annuler la réponse", text: "×", onclick: () => ((msg.replyTo = null), drawMessages()) }),
       ]) : null,
       h("div", { class: "tr-seg tr-aud-seg", role: "radiogroup", "aria-label": "Qui voit ce message" }, allowed.map((key) => h("button", {
@@ -1707,43 +1917,79 @@
         h("span", { text: msg.photo ? "Nouvelle photo" : "Photo de la galerie" }),
         h("button", { type: "button", class: "tr-link", text: "Retirer", onclick: () => ((msg.photo = null), (msg.gallery = null), drawMessages()) }),
       ]) : null,
-      h("div", { class: "tr-composer-row" }, [
-        h("label", { class: "tr-icon-btn", "aria-label": "Joindre une photo" }, [
-          h("input", { type: "file", accept: "image/*", capture: "environment", class: "tr-visually-hidden", onchange: async (event) => {
-            try {
-              msg.photo = await readPhoto(event.target.files[0]);
-              msg.gallery = null;
-              drawMessages();
-            } catch (failure) {
-              toast(failure.message, "error");
-            }
-          } }),
-          h("span", { "aria-hidden": "true", text: "📷" }),
+      msg.voice ? h("div", { class: "tr-composer-voice" }, [
+        voicePlayer({ url: msg.voice.url, seconds: msg.voice.seconds }, { local: true }),
+        h("span", { class: "tr-voice-ready", text: "Vocal prêt" }),
+        h("button", { type: "button", class: "tr-link", text: "Retirer", onclick: () => ((msg.voice = null), drawMessages()) }),
+      ]) : null,
+      chips,
+      suggest,
+      recording
+        ? h("div", { class: "tr-rec", role: "status", "aria-label": "Enregistrement en cours" }, [
+            h("span", { class: "tr-rec-dot", "aria-hidden": "true" }),
+            h("span", { class: "tr-rec-time", text: `${clock((Date.now() - rec.startedAt) / 1000)} / ${clock(VOICE_MAX)}` }),
+            h("button", { type: "button", class: "tr-link", text: "Annuler", onclick: () => stopRecording(true) }),
+            h("button", { type: "button", class: "tr-btn primary", text: "Terminer", onclick: () => stopRecording(false) }),
+          ])
+        : h("div", { class: "tr-composer-row" }, [
+            h("label", { class: "tr-icon-btn", "aria-label": "Joindre une photo" }, [
+              h("input", { type: "file", accept: "image/*", capture: "environment", class: "tr-visually-hidden", onchange: async (event) => {
+                try {
+                  msg.photo = await readPhoto(event.target.files[0]);
+                  msg.gallery = null;
+                  drawMessages();
+                } catch (failure) {
+                  toast(failure.message, "error");
+                }
+              } }),
+              h("span", { "aria-hidden": "true", text: "📷" }),
+            ]),
+            textarea,
+            mic,
+            send,
+          ]),
+      recording ? null : h("div", { class: "tr-composer-options" }, [
+        h("label", { class: "tr-check small" }, [
+          h("input", { type: "checkbox", checked: msg.task, onchange: (event) => (msg.task = event.target.checked) }),
+          h("span", { text: "À faire (tâche à cocher)" }),
         ]),
-        textarea,
-        send,
-      ]),
-      h("label", { class: "tr-check small" }, [
-        h("input", { type: "checkbox", checked: msg.task, onchange: (event) => (msg.task = event.target.checked) }),
-        h("span", { text: "À faire (devient une tâche à cocher)" }),
+        h("button", { type: "button", class: "tr-link", text: "@ Mentionner", onclick: () => {
+          const caret = textarea.selectionStart ?? textarea.value.length;
+          const before = textarea.value.slice(0, caret);
+          const insert = `${before && !/\s$/.test(before) ? " " : ""}@`;
+          textarea.value = `${before}${insert}${textarea.value.slice(caret)}`;
+          textarea.focus();
+          textarea.setSelectionRange(caret + insert.length, caret + insert.length);
+          msg.draft = textarea.value;
+          showSuggestions();
+          swap();
+        } }),
       ]),
     ]);
+    drawChips();
+    swap();
+    if (textarea.value) requestAnimationFrame(grow);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (!textarea.value.trim() && !attachment) return toast("Écrivez un message ou ajoutez une photo.", "error");
+      if (!hasContent()) return toast("Écrivez un message, enregistrez un vocal ou ajoutez une photo.", "error");
+      const mentions = msg.mentions.filter((p) => textarea.value.includes(`@${p.name}`));
+      const blocked = mentions.find((p) => !p.audiences.includes(msg.audience));
+      if (blocked) return toast(`${blocked.name} ne voit pas les messages « ${AUDIENCE[msg.audience].label} » : retirez la mention ou changez l'audience.`, "error");
       send.disabled = true;
       try {
         const sent = await submit({
-          kind: "message", label: `Message ${AUDIENCE[msg.audience].label.toLowerCase()} : ${textarea.value.trim().slice(0, 60) || "photo"}`,
+          kind: "message", label: `Message ${AUDIENCE[msg.audience].label.toLowerCase()} : ${textarea.value.trim().slice(0, 60) || (msg.voice ? "vocal" : "photo")}`,
           url: `/api/terrain/chantiers/${encodeURIComponent(current.project.id)}/messages`,
           body: {
             audience: msg.audience, body: textarea.value, isTask: msg.task, replyTo: msg.replyTo?.id ?? null,
+            ...(mentions.length ? { mentions: mentions.map((p) => p.key) } : {}),
             ...(msg.photo ? { photo: msg.photo } : {}), ...(msg.gallery ? { photoId: msg.gallery.id } : {}),
+            ...(msg.voice ? { audio: { dataUrl: msg.voice.dataUrl, seconds: msg.voice.seconds } } : {}),
           },
           meta: { photo: msg.photo?.dataUrl || msg.gallery?.url || null },
         });
-        Object.assign(msg, { replyTo: null, photo: null, gallery: null, task: false, draft: "" });
-        if (msg.filter !== "all" && msg.filter !== msg.audience) msg.filter = "all";
+        Object.assign(msg, freshDraft());
+        if (!["all", msg.audience].includes(msg.filter)) msg.filter = "all";
         if (sent.queued) {
           drawMessages();
           requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
@@ -1761,7 +2007,7 @@
   // Depuis la visionneuse : commenter une photo de la galerie dans le fil.
   function commentPhoto(photo) {
     msg.projectId = current.project.id;
-    Object.assign(msg, { filter: "all", replyTo: null, photo: null, gallery: { id: photo.id, url: photo.url }, audience: photo.internal ? "internal" : msg.audience });
+    Object.assign(msg, { filter: "all", replyTo: null, photo: null, voice: null, gallery: { id: photo.id, url: photo.url }, audience: photo.internal ? "internal" : msg.audience });
     location.hash = `#chantier/${encodeURIComponent(current.project.id)}/messages`;
   }
 
