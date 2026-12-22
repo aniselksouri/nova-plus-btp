@@ -59,8 +59,13 @@
     return payload;
   }
 
+  // Retour à l'écran demandé (lien d'un e-mail vers un chantier) : seulement le terrain, ancre vérifiée.
+  const AFTER_LOGIN = new URLSearchParams(location.search).get("suite") === "terrain" && /^(#[A-Za-z0-9/_.%-]*)?$/.test(location.hash)
+    ? `/terrain.html${location.hash}`
+    : "/";
+
   function route(next) {
-    if (next === "done") return window.location.replace("/");
+    if (next === "done") return window.location.replace(AFTER_LOGIN);
     if (next === "change_password") return show("password");
     if (next === "totp") return show("totp");
     if (next === "enroll") return show("enroll");
@@ -195,7 +200,7 @@
         return show("credentials");
       }
       if (me.mustChangePassword) return show("password");
-      window.location.replace("/");
+      window.location.replace(AFTER_LOGIN);
     } catch {
       show("credentials");
     }
