@@ -76,7 +76,7 @@
     }
     if (method === "GET") noteFreshness(response.headers.get("X-Nova-Cached-At"));
     if (response.status === 401 && !quiet) {
-      window.location.replace("/login.html");
+      window.location.replace(`/login.html?suite=terrain${/^#[A-Za-z0-9/_.%-]*$/.test(location.hash) ? location.hash : ""}`);
       throw new Error("Session expirée.");
     }
     const data = await response.json().catch(() => ({}));
@@ -1575,7 +1575,7 @@
     client: { label: "Client", who: "Visible par le client et l'entreprise" },
   };
   const FILTERS = [["all", "Tout"], ["forme", "Pour moi"], ["client", "Client"], ["team", "Équipe"], ["internal", "Interne"], ["tasks", "À faire"]];
-  const msg = { filter: "all", audience: "internal", replyTo: null, photo: null, gallery: null, voice: null, mentions: [], task: false, draft: "", data: null, box: null, projectId: null };
+  const msg = { filter: "all", startFilter: null, audience: "internal", replyTo: null, photo: null, gallery: null, voice: null, mentions: [], task: false, draft: "", data: null, box: null, projectId: null };
   const timeFr = (value) => new Date(value).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
   const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
   const fold = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -1586,6 +1586,10 @@
     if (msg.projectId !== d.project.id) {
       stopRecording(true);
       Object.assign(msg, { filter: "all", audience: "internal", ...freshDraft(), projectId: d.project.id });
+    }
+    if (msg.startFilter) {
+      msg.filter = msg.startFilter;
+      msg.startFilter = null;
     }
     msg.box = h("div", { class: "tr-thread-wrap" }, h("p", { class: "tr-loading", text: "Chargement du fil…" }));
     loadMessages(true);
@@ -3736,6 +3740,11 @@
     const keepScroll = options?.keepScroll === true;
     const scrollY = window.scrollY;
     document.querySelectorAll(".tr-fab[data-rec]").forEach((node) => node.remove());
+    // « …/messages/pour-moi » : ouverture depuis le résumé du jour, directement sur le filtre « Pour moi ».
+    if (/^#chantier\/[^/]+\/messages\/pour-moi$/.test(location.hash)) {
+      msg.startFilter = "forme";
+      history.replaceState(null, "", location.hash.replace(/\/pour-moi$/, ""));
+    }
     const match = location.hash.match(/^#chantier\/([^/]+)(?:\/(planning|materiel|visites|reception|plans|messages|photos|documents))?$/);
     const visit = location.hash.match(/^#chantier\/([^/]+)\/visites\/(\d+|local-[0-9a-f-]{36})$/);
     net.cachedAt = null;
